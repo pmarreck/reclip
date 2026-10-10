@@ -135,6 +135,78 @@ def build_plist(python_path, app_py, project_dir, env, log_dir):
 	)
 
 
+SNAPSHOT_LABEL = "com.reclip.playlist-snapshot"
+SNAPSHOT_WEEKDAY = 0  # launchd: 0 = Sunday
+SNAPSHOT_HOUR = 3
+
+
+def build_weekly_plist(label, program_args, env, weekday, hour, minute, log_path, working_dir):
+	"""launchd plist for a calendar-scheduled job (no KeepAlive/RunAtLoad).
+	launchd runs a missed StartCalendarInterval at the next wake."""
+	args = "".join(f"        <string>{_plist_xml_escape(a)}</string>\n" for a in program_args)
+	env_items = "".join(
+		f"        <key>{_plist_xml_escape(k)}</key><string>{_plist_xml_escape(v)}</string>\n"
+		for k, v in sorted(env.items())
+	)
+	return (
+		'<?xml version="1.0" encoding="UTF-8"?>\n'
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+		'"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+		'<plist version="1.0">\n'
+		'<dict>\n'
+		f'    <key>Label</key><string>{_plist_xml_escape(label)}</string>\n'
+		'    <key>ProgramArguments</key>\n'
+		'    <array>\n'
+		f'{args}'
+		'    </array>\n'
+		f'    <key>WorkingDirectory</key><string>{_plist_xml_escape(working_dir)}</string>\n'
+		'    <key>EnvironmentVariables</key>\n'
+		'    <dict>\n'
+		f'{env_items}'
+		'    </dict>\n'
+		'    <key>StartCalendarInterval</key>\n'
+		'    <dict>\n'
+		f'        <key>Weekday</key><integer>{int(weekday)}</integer>\n'
+		f'        <key>Hour</key><integer>{int(hour)}</integer>\n'
+		f'        <key>Minute</key><integer>{int(minute)}</integer>\n'
+		'    </dict>\n'
+		'    <key>ProcessType</key><string>Background</string>\n'
+		f'    <key>StandardOutPath</key><string>{_plist_xml_escape(log_path)}</string>\n'
+		f'    <key>StandardErrorPath</key><string>{_plist_xml_escape(log_path)}</string>\n'
+		'</dict>\n'
+		'</plist>\n'
+	)
+
+
+def install_weekly_snapshot(project_dir, agents_dir=None, log_dir=None, home=None,
+                            runtime_builder=build_service_runtime, run=subprocess.run, uid=None):
+	"""Install the Sunday 03:00 `reclip playlists snapshot` LaunchAgent, run
+	by the GC-rooted service runtime so a nix GC can't break it. Returns the
+	plist path."""
+	home = home or os.path.expanduser("~")
+	agents_dir = agents_dir or os.path.join(home, "Library", "LaunchAgents")
+	log_dir = log_dir or os.path.join(home, "Library", "Logs")
+	uid = os.getuid() if uid is None else uid
+	runtime_dir = os.path.join(project_dir, RUNTIME_LINK_NAME)
+	runtime_builder(project_dir, runtime_dir)
+	runtime_bin = os.path.join(runtime_dir, "bin")
+	content = build_weekly_plist(
+		SNAPSHOT_LABEL,
+		[os.path.join(runtime_bin, "python"), os.path.join(project_dir, "cli.py"), "playlists", "snapshot"],
+		{"PATH": f"{runtime_bin}:/usr/bin:/bin", "HOME": home},
+		weekday=SNAPSHOT_WEEKDAY, hour=SNAPSHOT_HOUR, minute=0,
+		log_path=os.path.join(log_dir, "reclip-playlist-snapshot.log"), working_dir=project_dir,
+	)
+	os.makedirs(agents_dir, exist_ok=True)
+	os.makedirs(log_dir, exist_ok=True)
+	path = os.path.join(agents_dir, f"{SNAPSHOT_LABEL}.plist")
+	with open(path, "w", encoding="utf-8") as fh:
+		fh.write(content)
+	run(["launchctl", "bootout", f"gui/{uid}/{SNAPSHOT_LABEL}"], capture_output=True, text=True, timeout=30)
+	run(["launchctl", "bootstrap", f"gui/{uid}", path], capture_output=True, text=True, check=True, timeout=30)
+	return path
+
+
 def build_systemd_unit(python_path, app_py, project_dir, env):
 	"""Generate systemd user unit file content."""
 	env_lines = "\n".join(

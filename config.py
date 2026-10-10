@@ -50,6 +50,12 @@ RECLIP_CACHE_MAX_MB=${RECLIP_CACHE_MAX_MB:-1024}
 RECLIP_GALLERY_DL_COOKIES=${RECLIP_GALLERY_DL_COOKIES}
 RECLIP_GALLERY_DL_BROWSER=${RECLIP_GALLERY_DL_BROWSER}
 
+# `reclip playlists snapshot` reads your signed-in YouTube Library (titles only)
+# through yt-dlp's --cookies-from-browser. Opt-in; blank disables. Name a
+# profile explicitly when you have several, e.g.
+#   firefox:~/Library/Application Support/Firefox/Profiles/xxxx.default-nightly
+RECLIP_YOUTUBE_ACCOUNT_BROWSER=${RECLIP_YOUTUBE_ACCOUNT_BROWSER}
+
 # --- Common API key: used as fallback for all services below ---
 RECLIP_API_KEY=${RECLIP_API_KEY}
 
@@ -341,6 +347,7 @@ class Config:
 			"cache_max_mb": cache_max_mb,
 			"gallery_dl_cookies": os.path.expanduser(gallery_dl_cookies) if gallery_dl_cookies else "",
 			"gallery_dl_browser": get_allow_empty("RECLIP_GALLERY_DL_BROWSER"),
+			"youtube_account_browser": get_allow_empty("RECLIP_YOUTUBE_ACCOUNT_BROWSER"),
 			"stt_url": get("RECLIP_STT_URL", "http://localhost:8000/v1/audio/transcriptions"),
 			"stt_api_key": get("RECLIP_STT_API_KEY"),
 			"stt_model": get("RECLIP_STT_MODEL", "whisper-large-v3-turbo-8bit"),

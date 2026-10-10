@@ -234,6 +234,47 @@ def cmd_playlist(args):
 		print("Rerun the same command to retry failures; finished videos are skipped.", file=sys.stderr)
 	return 1 if failures else 0
 
+PLAYLIST_SNAPSHOT_DIR = os.path.expanduser("~/Documents/YouTube Playlists")
+
+
+def _youtube_account_browser():
+	from config import load_config
+	return load_config()["youtube_account_browser"]
+
+
+def _today():
+	return time.strftime("%Y-%m-%d")
+
+
+def cmd_playlists_snapshot(args):
+	"""Snapshot every Library playlist's titles and write the Gone Missing report."""
+	import playlist_snapshot
+	browser = args.browser or _youtube_account_browser()
+	if not browser:
+		print("Error: no browser to read your YouTube Library from. Pass --browser or set "
+		      "RECLIP_YOUTUBE_ACCOUNT_BROWSER in config.ini (e.g. firefox:<profile path>).", file=sys.stderr)
+		return 1
+	log = lambda msg: print(msg, file=sys.stderr, flush=True)
+	try:
+		result = playlist_snapshot.snapshot(args.out_dir, browser, _today(), log=log, delay=args.delay)
+	except Exception as e:
+		print(f"Error: could not read your YouTube Library: {e}", file=sys.stderr)
+		return 1
+	print(f"Snapshot: {result['playlists']} playlists, {result['gone']} videos went missing. "
+	      f"Report: {result['report']}", file=sys.stderr)
+	if result["failed"]:
+		print("Not refreshed: " + ", ".join(result["failed"]), file=sys.stderr)
+	return 0
+
+
+def cmd_playlists_schedule(_args):
+	"""Install the weekly (Sunday 03:00) snapshot LaunchAgent."""
+	import service
+	path = service.install_weekly_snapshot(project_dir=os.path.dirname(os.path.abspath(__file__)))
+	print(f"Installed weekly playlist snapshot (Sundays 03:00): {path}", file=sys.stderr)
+	return 0
+
+
 def _action_field(action, name, default=None):
 	if isinstance(action, dict):
 		return action.get(name, default)
@@ -336,6 +377,19 @@ def build_parser():
 		metavar="SECONDS",
 		help=f"Pause between downloads to avoid YouTube bot checks (default: {PLAYLIST_DEFAULT_DELAY_SECONDS})")
 
+	p_lists = sub.add_parser("playlists", help="Snapshot your YouTube Library's playlist titles")
+	lists_sub = p_lists.add_subparsers(dest="playlists_command", required=True)
+	p_snap = lists_sub.add_parser("snapshot", help="Write titles per playlist and a Gone Missing report")
+	p_snap.add_argument("--out-dir", "-o", default=PLAYLIST_SNAPSHOT_DIR,
+		help=f"Output directory (default: {PLAYLIST_SNAPSHOT_DIR})")
+	p_snap.add_argument("--browser", default="",
+		help="yt-dlp --cookies-from-browser spec (default: RECLIP_YOUTUBE_ACCOUNT_BROWSER)")
+	p_snap.add_argument("--delay", type=float, default=3, metavar="SECONDS",
+		help="Pause between playlist fetches (default: 3)")
+	p_snap.set_defaults(playlists_func=cmd_playlists_snapshot)
+	p_sched = lists_sub.add_parser("schedule", help="Run the snapshot every Sunday at 03:00 (launchd)")
+	p_sched.set_defaults(playlists_func=cmd_playlists_schedule)
+
 	sub.add_parser("actions", help="List configured LLM actions")
 	p_action = sub.add_parser("action", help="Run a configured LLM action")
 	p_action.add_argument("url", help="Video URL")
@@ -374,6 +428,7 @@ def main(argv=None):
 		"transcribe": cmd_transcribe,
 		"speakers": cmd_speakers,
 		"playlist": cmd_playlist,
+		"playlists": lambda a: a.playlists_func(a),
 		"actions": cmd_actions,
 		"action": cmd_action,
 		"summarize": cmd_summarize,

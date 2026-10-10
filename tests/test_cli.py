@@ -464,3 +464,75 @@ def test_playlist_flushes_each_written_path(monkeypatch, tmp_path):
 	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
 
 	assert 1 in out.lines_at_flush and 2 in out.lines_at_flush
+
+
+class FakeSnapshot:
+	def __init__(self, result=None, error=None):
+		self.calls = []
+		self.result = result or {"gone": 2, "failed": ["Mix - X"], "report": "/r/2026-10-11.md", "playlists": 150}
+		self.error = error
+
+	def __call__(self, out_dir, browser, today, **kw):
+		self.calls.append((out_dir, browser, today))
+		if self.error:
+			raise self.error
+		return self.result
+
+
+def _patch_snapshot(monkeypatch, fake, browser=""):
+	import playlist_snapshot
+	monkeypatch.setattr(playlist_snapshot, "snapshot", fake)
+	monkeypatch.setattr(cli, "_youtube_account_browser", lambda: browser)
+	monkeypatch.setattr(cli, "_today", lambda: "2026-10-11")
+
+
+def test_playlists_snapshot_uses_configured_browser_and_documents_dir(monkeypatch, capsys):
+	fake = FakeSnapshot()
+	_patch_snapshot(monkeypatch, fake, browser="firefox:/nightly")
+
+	assert cli.main(["playlists", "snapshot"]) == 0
+
+	out_dir, browser, today = fake.calls[0]
+	assert out_dir == os.path.expanduser("~/Documents/YouTube Playlists")
+	assert (browser, today) == ("firefox:/nightly", "2026-10-11")
+	err = capsys.readouterr().err
+	assert "2 videos went missing" in err and "/r/2026-10-11.md" in err and "Mix - X" in err
+
+
+def test_playlists_snapshot_flags_override_config_and_accept_spaces(monkeypatch, tmp_path, capsys):
+	fake = FakeSnapshot()
+	_patch_snapshot(monkeypatch, fake, browser="firefox:/nightly")
+	out = tmp_path / "my lists"
+
+	assert cli.main(["playlists", "snapshot", "-o", str(out), "--browser", "chrome"]) == 0
+
+	assert fake.calls[0][:2] == (str(out), "chrome")
+	capsys.readouterr()
+
+
+def test_playlists_snapshot_without_browser_explains_setting(monkeypatch, capsys):
+	fake = FakeSnapshot()
+	_patch_snapshot(monkeypatch, fake, browser="")
+
+	assert cli.main(["playlists", "snapshot"]) == 1
+
+	assert fake.calls == []
+	assert "RECLIP_YOUTUBE_ACCOUNT_BROWSER" in capsys.readouterr().err
+
+
+def test_playlists_snapshot_listing_failure_exits_1(monkeypatch, capsys):
+	_patch_snapshot(monkeypatch, FakeSnapshot(error=RuntimeError("could not find firefox cookies database")), "firefox")
+
+	assert cli.main(["playlists", "snapshot"]) == 1
+	assert "cookies database" in capsys.readouterr().err
+
+
+def test_playlists_schedule_installs_weekly_job(monkeypatch, capsys):
+	import service
+	calls = []
+	monkeypatch.setattr(service, "install_weekly_snapshot", lambda **kw: calls.append(kw) or "/LA/x.plist")
+
+	assert cli.main(["playlists", "schedule"]) == 0
+
+	assert calls and calls[0]["project_dir"] == str(ROOT)
+	assert "/LA/x.plist" in capsys.readouterr().err

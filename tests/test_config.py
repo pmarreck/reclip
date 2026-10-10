@@ -340,3 +340,11 @@ class TestSttExtensions:
 		from config import load_config
 		cfg = load_config()
 		assert cfg["stt_metadata_prompt"] is False
+
+
+def test_youtube_account_browser_is_opt_in_and_configurable(monkeypatch):
+	monkeypatch.delenv("RECLIP_YOUTUBE_ACCOUNT_BROWSER", raising=False)
+	from config import load_config
+	assert load_config()["youtube_account_browser"] == ""
+	monkeypatch.setenv("RECLIP_YOUTUBE_ACCOUNT_BROWSER", "firefox:/profile dir")
+	assert load_config()["youtube_account_browser"] == "firefox:/profile dir"

@@ -397,3 +397,46 @@ class TestServicePathHygiene:
 			type("R", (), {"returncode": 1, "stdout": "", "stderr": "warning\nerror: flake has no runtime\n"})())
 		with pytest.raises(RuntimeError, match="flake has no runtime"):
 			build_service_runtime("/p", "/p/.service-runtime")
+
+
+class TestWeeklyPlaylistSnapshotJob:
+	"""Sunday 03:00 launchd job for `reclip playlists snapshot`, run by the
+	GC-rooted service runtime (never raw /nix/store paths)."""
+
+	def test_weekly_plist_is_calendar_scheduled_and_not_kept_alive(self):
+		import plistlib
+		from service import build_weekly_plist
+		xml = build_weekly_plist(
+			"com.reclip.playlist-snapshot", ["/proj/.service-runtime/bin/python", "/proj/cli.py", "playlists", "snapshot"],
+			{"PATH": "/proj/.service-runtime/bin:/usr/bin:/bin", "HOME": "/Users/p & q"},
+			weekday=0, hour=3, minute=0, log_path="/logs/snap.log", working_dir="/proj")
+
+		plist = plistlib.loads(xml.encode())
+
+		assert plist["Label"] == "com.reclip.playlist-snapshot"
+		assert plist["ProgramArguments"][2:] == ["playlists", "snapshot"]
+		assert plist["StartCalendarInterval"] == {"Weekday": 0, "Hour": 3, "Minute": 0}
+		assert plist["EnvironmentVariables"]["HOME"] == "/Users/p & q"
+		assert plist["StandardOutPath"] == plist["StandardErrorPath"] == "/logs/snap.log"
+		assert "KeepAlive" not in plist and not plist.get("RunAtLoad", False)
+
+	def test_install_builds_runtime_writes_plist_and_bootstraps(self, tmp_path):
+		import plistlib
+		from service import install_weekly_snapshot, SNAPSHOT_LABEL
+		built, ran = [], []
+
+		path = install_weekly_snapshot(
+			project_dir="/proj", agents_dir=str(tmp_path / "LaunchAgents"), log_dir=str(tmp_path / "Logs"),
+			home="/Users/p", runtime_builder=lambda proj, link: built.append((proj, link)),
+			run=lambda cmd, **kw: ran.append(cmd), uid=501)
+
+		assert built == [("/proj", "/proj/.service-runtime")]
+		plist = plistlib.loads(pathlib.Path(path).read_bytes())
+		assert plist["ProgramArguments"] == [
+			"/proj/.service-runtime/bin/python", "/proj/cli.py", "playlists", "snapshot"]
+		assert plist["EnvironmentVariables"]["PATH"].startswith("/proj/.service-runtime/bin:")
+		assert "/nix/store" not in pathlib.Path(path).read_text()
+		assert ran == [
+			["launchctl", "bootout", f"gui/501/{SNAPSHOT_LABEL}"],
+			["launchctl", "bootstrap", "gui/501", path],
+		]

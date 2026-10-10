@@ -13,14 +13,16 @@ maintained_by: agent
       so they port cleanly.
 
 ## Active: Weekly playlist snapshot + "Gone Missing" report (2026-10-10)
-- [ ] Move `safe_filename` to `filenames.py` (refactor under existing tests).
-- [ ] Pure core `playlist_archive.py`: placeholder classifier, known-title
+- [x] Move `safe_filename` to `filenames.py` (refactor under existing tests). 2026-10-10 10:14 EDT.
+- [x] Pure core `playlist_archive.py`: placeholder classifier, known-title
       ledger keyed on video ID, gone-missing diff (placeholder vs dropped),
       titles-file and report renderers, case-insensitive filename dedupe.
       Curiosity poke: a failed playlist fetch must carry last week's entries
-      forward, never report the whole playlist as dropped.
-- [ ] `reclip playlists snapshot` into ~/Documents/YouTube Playlists, with
-      `Gone Missing/YYYY-MM-DD.md`; stale generated .txt files go to Trash.
+      forward, never report the whole playlist as dropped. Vanished playlists
+      keep their titles file and are reported. Done 2026-10-10 10:25 EDT.
+- [x] `reclip playlists snapshot` into ~/Documents/YouTube Playlists, with
+      `Gone Missing/YYYY-MM-DD.md`; a renamed playlist's old file goes to Trash.
+      Browser from RECLIP_YOUTUBE_ACCOUNT_BROWSER. Done 2026-10-10 10:30 EDT.
 - [ ] Weekly launchd job, Sunday 03:00, via the GC-rooted service runtime.
 
 ## Active: oMLX launch-path race after reboot (2026-10-06)
