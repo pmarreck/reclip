@@ -442,3 +442,25 @@ def test_playlist_stop_summary_counts_reached_done_files_only(monkeypatch, tmp_p
 
 	# #4 and #5 were never looked at; #5's existing file isn't verified this run
 	assert "0/5 written or already present, 0 unavailable, 3 failed, 2 not attempted" in capsys.readouterr().err
+
+
+def test_playlist_flushes_each_written_path(monkeypatch, tmp_path):
+	"""Redirected stdout is block-buffered; written paths must appear live."""
+	import io
+
+	class Recorder(io.StringIO):
+		def __init__(self):
+			super().__init__()
+			self.lines_at_flush = []
+
+		def flush(self):
+			self.lines_at_flush.append(self.getvalue().count("\n"))
+
+	out = Recorder()
+	monkeypatch.setattr(sys, "stdout", out)
+	monkeypatch.setattr(sys, "stderr", io.StringIO())
+	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(ENTRIES[:2]))
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	assert 1 in out.lines_at_flush and 2 in out.lines_at_flush

@@ -228,7 +228,7 @@ def cmd_playlist(args):
 		bot_streak = 0
 		manifest[url] = name
 		save_manifest()
-		print(path)
+		print(path, flush=True)
 	not_reached = total - stopped_at if stopped_at else 0
 	done_count = total - len(failures) - len(unavailable) - not_reached
 	print(
