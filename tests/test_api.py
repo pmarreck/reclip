@@ -2497,3 +2497,68 @@ class TestSttUploadSizeCap:
 
         app._ensure_transcript(self.URL + "/plain")
         assert seen == ["/small/audio_stt.m4a"]
+
+
+class TestYoutubeStubFallback:
+    """2026-10-10: for NQkYeyQo4xo the android client's format 18 claimed
+    ~92 MB but delivered 778 KiB with no audio packets, while the default
+    client served a complete 32.6 MB M4A. A streamless android result gets
+    one retry through the default client."""
+
+    URL = "https://www.youtube.com/watch?v=stubbed"
+
+    def _mock(self, monkeypatch, default_client_works=True):
+        import app
+        downloads = []
+        monkeypatch.setattr(app, "_fetch_and_cache_metadata", lambda u: {})
+
+        def mock_run(cmd, *args, **kwargs):
+            class R:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            android = "youtube:player_client=android" in cmd
+            if cmd[0] == "yt-dlp" and "--simulate" in cmd:
+                R.stdout = json.dumps({"acodec": "mp4a.40.2"})
+            elif cmd[0] == "yt-dlp":
+                downloads.append(cmd)
+                source = app.cache.entry_path(self.URL, "audio_source.mp4")
+                payload = b"" if android or not default_client_works else b"real audio"
+                with open(source, "wb") as f:
+                    f.write(payload or b"stub")
+            elif cmd[0] == "ffmpeg":
+                with open(cmd[-2], "wb") as f:
+                    with open(cmd[cmd.index("-i") + 1], "rb") as src:
+                        data = src.read()
+                    # placeholder for "has audio packets": empty when the source was a stub
+                    f.write(b"" if data == b"stub" else data)
+            return R()
+
+        monkeypatch.setattr(subprocess, "run", mock_run)
+        return downloads
+
+    def test_streamless_android_download_retries_with_default_client(self, tmp_cache, monkeypatch):
+        import app
+        downloads = self._mock(monkeypatch)
+
+        path = app._ensure_audio(self.URL)
+
+        assert open(path, "rb").read() == b"real audio"
+        assert "youtube:player_client=android" in downloads[0]
+        assert "youtube:player_client=android" not in downloads[-1]
+
+    def test_both_clients_streamless_raises_no_audio(self, tmp_cache, monkeypatch):
+        import app
+        self._mock(monkeypatch, default_client_works=False)
+
+        with pytest.raises(RuntimeError, match="no readable audio stream"):
+            app._ensure_audio(self.URL)
+
+    def test_non_youtube_streamless_download_does_not_retry(self, tmp_cache, monkeypatch):
+        import app
+        self.URL = "https://example.com/clip"
+        downloads = self._mock(monkeypatch, default_client_works=False)
+
+        with pytest.raises(RuntimeError, match="no readable audio stream"):
+            app._ensure_audio(self.URL)
+        assert len(downloads) == 1

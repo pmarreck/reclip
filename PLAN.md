@@ -61,6 +61,9 @@ maintained_by: agent
       Curiosity poke: classifier tested over a corpus incl. transient errors.
       Done 2026-10-10 08:30 EDT; to retry one, delete its manifest entry.
 - [x] Reject audio with no readable stream after extraction (257-byte case). 2026-10-10 08:30 EDT.
+- [x] YouTube android-client stub (format 18 claimed ~92 MB, sent 778 KiB, no
+      audio packets): retry once via the default client with an audio-only
+      format. Verified live on NQkYeyQo4xo (32.6 MB M4A). 2026-10-10 08:36 EDT.
 - [x] STT upload > 100 MB: send a cached 16 kHz mono 32k AAC `audio_stt.m4a`
       (2h02m: 118.6 MB -> 30.2 MB in 15 s). 2026-10-10 08:30 EDT.
 - [ ] Rerun the playlist (manifest skips the 55 done); started by Claude 2026-10-10.

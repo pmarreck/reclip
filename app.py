@@ -179,6 +179,11 @@ YOUTUBE_AUDIO_EXTRACTOR_ARGS = (
 STT_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 STT_COMPACT_AUDIO_FILENAME = "audio_stt.m4a"
 STT_COMPACT_BITRATE = "32k"
+# Retry when the android client returns a stub (2026-10-10: format 18 claimed
+# ~92 MB, delivered 778 KiB with no audio packets; the default client served
+# the full M4A). Audio-only formats are fine here: this is a fallback, so the
+# original 403s on the default client cost one failed attempt at worst.
+YOUTUBE_FALLBACK_AUDIO_FORMATS = ("bestaudio[ext=m4a]/bestaudio/18",)
 DIARIZED_SOURCE = "diarized"
 RAW_SOURCE = "transcript"
 PREFER_DIARIZED_ACTION_IDS = frozenset({
@@ -359,7 +364,11 @@ def _audio_codec_from_metadata(info):
     return None
 
 
-def _inspect_audio_source(url, source_format):
+class NoAudioStreamError(RuntimeError):
+    """Extraction produced a file without a readable audio stream."""
+
+
+def _inspect_audio_source(url, source_format, extractor_args=None):
     """Resolve a source format and audio codec without transferring media.
 
     This metadata-only yt-dlp pass lets the extraction stage avoid a known-bad
@@ -368,7 +377,7 @@ def _inspect_audio_source(url, source_format):
     """
     cmd = [
         "yt-dlp", "--no-playlist", "--simulate", "-j",
-        *_youtube_audio_extractor_args(url),
+        *(_youtube_audio_extractor_args(url) if extractor_args is None else extractor_args),
         "-f", source_format, url,
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -427,7 +436,7 @@ def _extract_audio_track(source_path, preferred_path, audio_codec=None):
         raise RuntimeError("Audio extraction completed but no audio file was found")
     if not _audio_file_is_valid(fallback_partial):
         _remove_incomplete_file(fallback_partial)
-        raise RuntimeError(
+        raise NoAudioStreamError(
             "Downloaded media has no readable audio stream (the source may have "
             "served an incomplete or video-only file); retry later"
         )
@@ -476,7 +485,8 @@ def _create_compatibility_mp3(source_path, target_path):
 
 
 def _download_audio_from_video_source(
-        url, source_template, audio_path, media_duration=None):
+        url, source_template, audio_path, media_duration=None,
+        extractor_args=None, source_formats=None):
     """Create an audio artifact from a small progressive video source.
 
     Direct audio and adaptive downloads can receive YouTube 403 responses.
@@ -487,15 +497,17 @@ def _download_audio_from_video_source(
     try:
         last_error = "Command failed"
         selected_codec = None
-        for source_format in _audio_source_formats(url):
+        if extractor_args is None:
+            extractor_args = _youtube_audio_extractor_args(url)
+        for source_format in source_formats or _audio_source_formats(url):
             try:
-                selected_codec = _inspect_audio_source(url, source_format)
+                selected_codec = _inspect_audio_source(url, source_format, extractor_args)
             except RuntimeError as e:
                 last_error = str(e)
                 continue
             cmd = [
                 "yt-dlp", "--no-playlist", "--no-part",
-                *_youtube_audio_extractor_args(url),
+                *extractor_args,
                 "-f", source_format, "--merge-output-format", "mp4", "-o", source_template, url,
             ]
             result = _run_media_download(cmd, media_duration)
@@ -590,10 +602,19 @@ def _ensure_audio(url):
     # Fetch metadata before downloading (cheap, and useful later)
     meta = _fetch_and_cache_metadata(url)
     audio_path = cache.entry_path(url, "audio.m4a")
-    return _download_audio_from_video_source(
-        url, cache.entry_path(url, "audio_source.%(ext)s"), audio_path,
-        media_duration=meta.get("duration"),
-    )
+    source_template = cache.entry_path(url, "audio_source.%(ext)s")
+    try:
+        return _download_audio_from_video_source(
+            url, source_template, audio_path, media_duration=meta.get("duration"),
+        )
+    except NoAudioStreamError:
+        if not _youtube_audio_extractor_args(url):
+            raise
+        _log("audio", "android client served no audio; retrying with the default client")
+        return _download_audio_from_video_source(
+            url, source_template, audio_path, media_duration=meta.get("duration"),
+            extractor_args=(), source_formats=YOUTUBE_FALLBACK_AUDIO_FORMATS,
+        )
 
 
 def _save_transcript(url, raw_text, segments=None):
