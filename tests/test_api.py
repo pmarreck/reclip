@@ -6,6 +6,19 @@ import responses
 import subprocess
 
 
+@pytest.fixture(autouse=True)
+def _stub_audio_checks(request, monkeypatch):
+    """Workflow tests fake ffmpeg with placeholder bytes that a real ffprobe
+    would reject; treat any non-empty file as audio and upload it unchanged.
+    Tests of those checks opt out with the real_* markers."""
+    import app
+    if not request.node.get_closest_marker("real_audio_probe"):
+        monkeypatch.setattr(app, "_audio_file_is_valid",
+                            lambda p: os.path.isfile(p) and os.path.getsize(p) > 0)
+    if not request.node.get_closest_marker("real_stt_upload"):
+        monkeypatch.setattr(app, "_stt_upload_path", lambda url, path: path)
+
+
 class TestCacheStatsEndpoint:
     def test_cache_stats_returns_info(self, client):
         resp = client.get("/api/cache/stats")
@@ -482,6 +495,7 @@ class TestTranscribeEndpoint:
 
         assert app._ensure_audio(url) == legacy_path
 
+    @pytest.mark.real_audio_probe
     def test_cached_audio_selects_first_valid_artifact_from_mixed_set(
             self, tmp_cache, monkeypatch):
         import app
@@ -509,6 +523,7 @@ class TestTranscribeEndpoint:
         assert app._ensure_audio(url) == valid_mp3
         assert probed == [invalid_m4a, valid_mp3]
 
+    @pytest.mark.real_audio_probe
     def test_ensure_audio_reacquires_invalid_cached_artifact(self, tmp_cache, monkeypatch):
         import app
 
@@ -528,8 +543,13 @@ class TestTranscribeEndpoint:
                 stderr = ""
 
             if cmd[0] == "ffprobe":
-                R.returncode = 1
-                R.stderr = "moov atom not found"
+                with open(cmd[-1], "rb") as f:
+                    complete = f.read() == b"complete replacement audio"
+                if complete:
+                    R.stdout = "aac\n"
+                else:
+                    R.returncode = 1
+                    R.stderr = "moov atom not found"
             elif cmd[0] == "yt-dlp" and "--simulate" in cmd:
                 R.stdout = json.dumps({"acodec": "mp4a.40.2"})
             elif cmd[0] == "yt-dlp":
@@ -2321,3 +2341,159 @@ class TestDiarizeUrlCacheFirst:
         monkeypatch.setattr(app, "_diarize_sync", boom)
 
         assert app.diarize_url(url) == "Alice: hi"
+
+
+class TestExtractedAudioMustHaveAStream:
+    """2026-10-10: YouTube served a video-only source; the M4A remux 'succeeded'
+    with a 257-byte file holding no audio, and STT failed downstream with
+    'No audio streams found in file'. Extraction must validate its output."""
+
+    def _fake_ffmpeg(self, monkeypatch, valid_outputs):
+        import app
+        calls = []
+
+        def mock_run(cmd, *args, **kwargs):
+            calls.append(cmd)
+            with open(cmd[-2], "wb") as f:
+                f.write(b"header only")
+
+            class R:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            return R()
+
+        monkeypatch.setattr(subprocess, "run", mock_run)
+        monkeypatch.setattr(app, "_audio_file_is_valid",
+                            lambda p: any(p.endswith(s) for s in valid_outputs))
+        return calls
+
+    def test_streamless_copy_and_transcode_raise_and_publish_nothing(self, tmp_cache, monkeypatch):
+        import app
+        source = tmp_cache / "source.mp4"
+        source.write_bytes(b"video only")
+        self._fake_ffmpeg(monkeypatch, valid_outputs=())
+
+        with pytest.raises(RuntimeError, match="no readable audio stream"):
+            app._extract_audio_track(str(source), str(tmp_cache / "audio.m4a"), "mp4a.40.2")
+
+        assert sorted(p.name for p in tmp_cache.iterdir()) == ["source.mp4"]
+
+    def test_streamless_copy_falls_back_to_transcode(self, tmp_cache, monkeypatch):
+        import app
+        source = tmp_cache / "source.mp4"
+        source.write_bytes(b"odd container")
+        self._fake_ffmpeg(monkeypatch, valid_outputs=(".partial.mp3",))
+
+        out = app._extract_audio_track(str(source), str(tmp_cache / "audio.m4a"), "mp4a.40.2")
+
+        assert out == str(tmp_cache / "audio.mp3")
+        assert not (tmp_cache / "audio.m4a").exists()
+
+    def test_valid_copy_is_published_unchanged(self, tmp_cache, monkeypatch):
+        import app
+        source = tmp_cache / "source.mp4"
+        source.write_bytes(b"good")
+        calls = self._fake_ffmpeg(monkeypatch, valid_outputs=(".partial.m4a",))
+
+        out = app._extract_audio_track(str(source), str(tmp_cache / "audio.m4a"), "mp4a.40.2")
+
+        assert out == str(tmp_cache / "audio.m4a")
+        assert len(calls) == 1
+
+
+@pytest.mark.real_stt_upload
+class TestSttUploadSizeCap:
+    """oMLX rejects STT uploads over 100 MB with a 413 (a 2h02m talk's AAC was
+    118.6 MB). Oversized audio is sent as a compact 16 kHz mono transcode,
+    which is what Whisper resamples to anyway."""
+
+    URL = "https://example.com/long-talk"
+
+    def _audio_of_size(self, url, size):
+        import app
+        path = app.cache.entry_path(url, "audio.m4a")
+        with open(path, "wb") as f:
+            f.truncate(size)
+        return path
+
+    def _fake_ffmpeg(self, monkeypatch, out_size=1000):
+        calls = []
+
+        def mock_run(cmd, *args, **kwargs):
+            calls.append(cmd)
+            with open(cmd[-2], "wb") as f:
+                f.truncate(out_size)
+
+            class R:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            return R()
+        monkeypatch.setattr(subprocess, "run", mock_run)
+        return calls
+
+    def test_small_audio_is_uploaded_as_is(self, tmp_cache, monkeypatch):
+        import app
+        path = self._audio_of_size(self.URL, app.STT_MAX_UPLOAD_BYTES)
+        calls = self._fake_ffmpeg(monkeypatch)
+
+        assert app._stt_upload_path(self.URL, path) == path
+        assert calls == []
+
+    def test_oversized_audio_is_transcoded_to_compact_mono(self, tmp_cache, monkeypatch):
+        import app
+        path = self._audio_of_size(self.URL, app.STT_MAX_UPLOAD_BYTES + 1)
+        calls = self._fake_ffmpeg(monkeypatch)
+
+        out = app._stt_upload_path(self.URL, path)
+
+        assert out == app.cache.entry_path(self.URL, "audio_stt.m4a")
+        assert os.path.getsize(out) == 1000
+        cmd = calls[0]
+        assert cmd[0] == "ffmpeg" and path in cmd
+        assert cmd[cmd.index("-ac") + 1] == "1"
+        assert cmd[cmd.index("-ar") + 1] == "16000"
+        # reused on the next call without re-encoding
+        assert app._stt_upload_path(self.URL, path) == out
+        assert len(calls) == 1
+
+    def test_transcode_still_too_large_is_a_clear_error(self, tmp_cache, monkeypatch):
+        import app
+        path = self._audio_of_size(self.URL, app.STT_MAX_UPLOAD_BYTES + 1)
+        self._fake_ffmpeg(monkeypatch, out_size=app.STT_MAX_UPLOAD_BYTES + 1)
+
+        with pytest.raises(RuntimeError, match="too long"):
+            app._stt_upload_path(self.URL, path)
+        assert not os.path.exists(app.cache.entry_path(self.URL, "audio_stt.m4a"))
+
+    def test_diarize_transcribes_the_upload_path(self, tmp_cache, monkeypatch):
+        import app
+        monkeypatch.setattr(app, "_fetch_and_cache_metadata", lambda u: {"title": "T"})
+        monkeypatch.setattr(app, "_ensure_audio", lambda u: "/big/audio.m4a")
+        monkeypatch.setattr(app, "_stt_upload_path", lambda u, p: "/small/audio_stt.m4a")
+        seen = []
+
+        def fake_stt(**kw):
+            seen.append(kw["audio_path"])
+            return {"text": "t", "segments": [{"start": 0.0, "end": 1.0, "text": "t"}]}
+        monkeypatch.setattr(app, "llm_transcribe", fake_stt)
+        monkeypatch.setattr(app, "diarize_file", lambda p, **kw: {
+            "segments": [{"start": 0.0, "end": 1.0, "speaker": "SPEAKER_00"}],
+            "speakers": ["SPEAKER_00"]})
+        monkeypatch.setattr(app, "chat_completion", lambda **kw: "{}")
+
+        app._diarize_sync(self.URL)
+        assert seen == ["/small/audio_stt.m4a"]
+
+    def test_plain_transcript_transcribes_the_upload_path(self, tmp_cache, monkeypatch):
+        import app
+        monkeypatch.setattr(app, "_fetch_and_cache_metadata", lambda u: {"title": "T"})
+        monkeypatch.setattr(app, "_ensure_audio", lambda u: "/big/audio.m4a")
+        monkeypatch.setattr(app, "_stt_upload_path", lambda u, p: "/small/audio_stt.m4a")
+        seen = []
+        monkeypatch.setattr(app, "llm_transcribe",
+                            lambda **kw: seen.append(kw["audio_path"]) or {"text": "t"})
+
+        app._ensure_transcript(self.URL + "/plain")
+        assert seen == ["/small/audio_stt.m4a"]

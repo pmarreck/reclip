@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import sys
+import time
 
 
 def _workflows():
@@ -73,6 +74,33 @@ def _write_text_atomic(path, text):
 
 
 PLAYLIST_MANIFEST = ".reclip-playlist.json"
+# Pause between attempted videos; ~68 back-to-back downloads tripped YouTube's
+# "confirm you're not a bot" check on 2026-10-10.
+PLAYLIST_DEFAULT_DELAY_SECONDS = 30
+# Consecutive bot checks before the run stops instead of hammering a flagged IP.
+PLAYLIST_BOT_CHECK_LIMIT = 3
+_sleep = time.sleep
+
+_BOT_CHECK_PATTERNS = ("confirm you're not a bot", "confirm you\u2019re not a bot")
+# Permanent removals only; "try again later" and age gates stay retryable.
+_UNAVAILABLE_PATTERNS = (
+	"account associated with this video has been terminated",
+	"has been removed by the uploader",
+	"no longer available due to a copyright claim",
+	"private video",
+)
+
+
+def classify_playlist_failure(message):
+	"""Triage a per-video error for the playlist loop: 'bot_check' (YouTube
+	rate-limit gate, feeds the circuit breaker), 'unavailable' (permanently
+	gone, remembered in the manifest), or 'retry' (anything else)."""
+	text = (message or "").lower()
+	if any(p in text for p in _BOT_CHECK_PATTERNS):
+		return "bot_check"
+	if any(p in text for p in _UNAVAILABLE_PATTERNS):
+		return "unavailable"
+	return "retry"
 
 
 def _load_manifest(path):
@@ -95,7 +123,7 @@ def _done_path(out_dir, manifest, url, default_name):
 	"""Where this video's finished transcript already lives, or None. Keyed on
 	URL first so playlist reorders/inserts/retitles don't cause redo or dupes."""
 	recorded = manifest.get(url)
-	if recorded and os.path.exists(os.path.join(out_dir, recorded)):
+	if isinstance(recorded, str) and recorded and os.path.exists(os.path.join(out_dir, recorded)):
 		return os.path.join(out_dir, recorded)
 	default_path = os.path.join(out_dir, default_name)
 	return default_path if os.path.exists(default_path) else None
@@ -150,17 +178,33 @@ def cmd_playlist(args):
 	manifest = _load_manifest(manifest_path)
 	total = len(entries)
 	failures = []
+	unavailable = []
+	bot_streak = 0
+	stopped_at = None
+	attempted = False
+
+	def save_manifest():
+		_write_text_atomic(manifest_path, json.dumps(manifest, indent=1, ensure_ascii=False))
+
 	for index, entry in enumerate(entries, 1):
 		url = entry["url"]
 		name = playlist_filename(index, total, entry.get("title"))
 		label = f"[{index}/{total}] {entry.get('title') or url}"
+		recorded = manifest.get(url)
+		if isinstance(recorded, dict) and "unavailable" in recorded:
+			print(f"{label}: skip (unavailable: {recorded['unavailable']})", file=sys.stderr)
+			unavailable.append((index, url, recorded["unavailable"]))
+			continue
 		done = _done_path(args.out_dir, manifest, url, name)
 		if done:
 			print(f"{label}: skip (done: {os.path.basename(done)})", file=sys.stderr)
 			if manifest.get(url) != os.path.basename(done):
 				manifest[url] = os.path.basename(done)
-				_write_text_atomic(manifest_path, json.dumps(manifest, indent=1, ensure_ascii=False))
+				save_manifest()
 			continue
+		if attempted and args.delay > 0:
+			_sleep(args.delay)
+		attempted = True
 		print(f"{label}: transcribing", file=sys.stderr)
 		path = os.path.join(args.out_dir, name)
 		try:
@@ -168,17 +212,41 @@ def cmd_playlist(args):
 		except KeyboardInterrupt:
 			raise
 		except Exception as e:
-			failures.append((index, url, e))
 			print(f"{label}: FAILED: {e}", file=sys.stderr)
+			kind = classify_playlist_failure(str(e))
+			if kind == "unavailable":
+				unavailable.append((index, url, str(e)))
+				manifest[url] = {"unavailable": str(e)}
+				save_manifest()
+				continue
+			failures.append((index, url, e))
+			bot_streak = bot_streak + 1 if kind == "bot_check" else 0
+			if bot_streak >= PLAYLIST_BOT_CHECK_LIMIT:
+				stopped_at = index
+				break
 			continue
+		bot_streak = 0
 		manifest[url] = name
-		_write_text_atomic(manifest_path, json.dumps(manifest, indent=1, ensure_ascii=False))
+		save_manifest()
 		print(path)
-	done_count = total - len(failures)
-	print(f"Playlist: {done_count}/{total} written or already present, {len(failures)} failed", file=sys.stderr)
+	not_reached = total - stopped_at if stopped_at else 0
+	done_count = total - len(failures) - len(unavailable) - not_reached
+	print(
+		f"Playlist: {done_count}/{total} written or already present, "
+		f"{len(unavailable)} unavailable, {len(failures)} failed"
+		+ (f", {not_reached} not attempted" if not_reached else ""),
+		file=sys.stderr,
+	)
 	for index, url, e in failures:
 		print(f"  #{index} {url}: {e}", file=sys.stderr)
-	if failures:
+	if stopped_at:
+		print(
+			f"Stopped after {PLAYLIST_BOT_CHECK_LIMIT} consecutive YouTube bot checks "
+			f"at #{stopped_at}. Wait a few hours, then rerun the same command "
+			"(consider a larger --delay).",
+			file=sys.stderr,
+		)
+	elif failures:
 		print("Rerun the same command to retry failures; finished videos are skipped.", file=sys.stderr)
 	return 1 if failures else 0
 
@@ -280,6 +348,9 @@ def build_parser():
 	p_playlist.add_argument("--out-dir", "-o", default=".", help="Output directory (default: .)")
 	p_playlist.add_argument("--no-speakers", action="store_true",
 		help="Plain transcripts instead of diarized speaker-labelled ones")
+	p_playlist.add_argument("--delay", type=float, default=PLAYLIST_DEFAULT_DELAY_SECONDS,
+		metavar="SECONDS",
+		help=f"Pause between downloads to avoid YouTube bot checks (default: {PLAYLIST_DEFAULT_DELAY_SECONDS})")
 
 	sub.add_parser("actions", help="List configured LLM actions")
 	p_action = sub.add_parser("action", help="Run a configured LLM action")

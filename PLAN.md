@@ -51,7 +51,21 @@ maintained_by: agent
       adapter now backs `/api/playlist`. Completed 2026-10-10 01:15 EDT.
       Curiosity poke: private/deleted entries ("[Private video]") fail per-item
       and are listed in the summary; a reordered playlist renumbers files.
-- [ ] Peter: run it on the ~100-video playlist.
+- [x] Peter ran the 134-video playlist 2026-10-10 overnight: 55 ok, 79 failed
+      (~63 YouTube bot checks from #69 on, 14 terminated accounts, 1 413 from
+      oMLX's 100 MB upload cap, 1 257-byte audio-less download).
+- [x] Pace playlist downloads: `--delay SECONDS` (default 30) between attempted videos. 2026-10-10 08:30 EDT.
+- [x] Circuit breaker: stop after 3 consecutive bot-check failures. 2026-10-10 08:30 EDT.
+- [x] Record permanently unavailable videos (terminated/removed/private) in the
+      manifest so reruns skip them; report separately from failures.
+      Curiosity poke: classifier tested over a corpus incl. transient errors.
+      Done 2026-10-10 08:30 EDT; to retry one, delete its manifest entry.
+- [x] Reject audio with no readable stream after extraction (257-byte case). 2026-10-10 08:30 EDT.
+- [x] STT upload > 100 MB: send a cached 16 kHz mono 32k AAC `audio_stt.m4a`
+      (2h02m: 118.6 MB -> 30.2 MB in 15 s). 2026-10-10 08:30 EDT.
+- [ ] Rerun the playlist (manifest skips the 55 done); started by Claude 2026-10-10.
+- [ ] yt-dlp in the flake is 2026.07.04 (>90 days); a newer one may cope
+      better with SABR/bot checks. Needs a flake.lock bump; ask Peter.
 - [x] Answered local tool-calling model question; Peter will evaluate
       gpt-oss-120B and GLM-5.1 quants (no Qwen). 2026-10-10 01:15 EDT.
 

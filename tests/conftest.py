@@ -43,3 +43,10 @@ def client():
     flask_app.config["TESTING"] = True
     with flask_app.test_client() as c:
         yield c
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "real_audio_probe: run app._audio_file_is_valid against the mocked subprocess")
+    config.addinivalue_line(
+        "markers", "real_stt_upload: run app._stt_upload_path instead of passing audio through")

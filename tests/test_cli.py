@@ -9,6 +9,8 @@ import os
 import inspect
 from pathlib import Path
 
+import pytest
+
 import cli
 
 
@@ -176,7 +178,8 @@ class FakePlaylistWorkflows(FakeWorkflows):
 	def __init__(self, entries, failing=()):
 		super().__init__()
 		self.entries = entries
-		self.failing = set(failing)
+		# url -> error message; a plain set of urls gets a generic message
+		self.failing = failing if isinstance(failing, dict) else {u: f"boom for {u}" for u in failing}
 
 	def playlist_entries(self, url):
 		self.calls.append(("playlist", url))
@@ -185,7 +188,7 @@ class FakePlaylistWorkflows(FakeWorkflows):
 	def diarize_url(self, url):
 		self.calls.append(("speakers", url))
 		if url in self.failing:
-			raise RuntimeError(f"boom for {url}")
+			raise RuntimeError(self.failing[url])
 		return f"diarized {url}"
 
 	def transcribe_url(self, url):
@@ -194,6 +197,14 @@ class FakePlaylistWorkflows(FakeWorkflows):
 
 
 PLAYLIST = "https://youtube.com/playlist?list=PLx"
+
+
+@pytest.fixture(autouse=True)
+def recorded_sleeps(monkeypatch):
+	"""Playlist pacing sleeps between videos; record instead of waiting."""
+	sleeps = []
+	monkeypatch.setattr(cli, "_sleep", sleeps.append, raising=False)
+	return sleeps
 ENTRIES = [
 	{"url": "https://y/1", "title": "First: intro"},
 	{"url": "https://y/2", "title": "Second"},
@@ -325,3 +336,109 @@ def test_playlist_failure_leaves_no_partial_or_manifest_entry(monkeypatch, tmp_p
 	assert manifest == {"https://y/1": "1 - First - intro.txt"}
 	assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".partial")] == []
 	capsys.readouterr()
+
+
+BOT_CHECK = "ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies-from-browser"
+TERMINATED = ("ERROR: [youtube] abc: This video is no longer available because the "
+	"YouTube account associated with this video has been terminated.")
+
+FAILURE_CORPUS = {
+	BOT_CHECK: "bot_check",
+	"ERROR: [youtube] x: Sign in to confirm you're not a bot.": "bot_check",
+	TERMINATED: "unavailable",
+	"ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video": "unavailable",
+	"ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader": "unavailable",
+	"ERROR: [youtube] x: Video unavailable. This video is no longer available due to a copyright claim by Foo": "unavailable",
+	# transient or fixable: must stay retryable
+	"ERROR: [youtube] x: Video unavailable. This content isn't available, try again later.": "retry",
+	"ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.": "retry",
+	"No audio streams found in file": "retry",
+	"Audio file exceeds maximum allowed size (104857600 bytes)": "retry",
+	"HTTP Error 403: Forbidden": "retry",
+	"Media download exceeded its 3h safety backstop": "retry",
+	"": "retry",
+}
+
+
+def test_playlist_failure_classifier_over_corpus():
+	got = {msg: cli.classify_playlist_failure(msg) for msg in FAILURE_CORPUS}
+	assert got == FAILURE_CORPUS
+
+
+def test_playlist_sleeps_between_attempted_videos_but_not_skips(monkeypatch, tmp_path, capsys, recorded_sleeps):
+	(tmp_path / "2 - Second.txt").write_text("done\n")
+	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(ENTRIES))
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path), "--delay", "7"]) == 0
+
+	# attempts: #1 and #3; one gap between them, none before the first or after the last
+	assert recorded_sleeps == [7.0]
+	capsys.readouterr()
+
+
+def test_playlist_default_delay_is_nonzero(monkeypatch, tmp_path, capsys, recorded_sleeps):
+	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(ENTRIES[:2]))
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	assert len(recorded_sleeps) == 1 and recorded_sleeps[0] > 0
+	capsys.readouterr()
+
+
+def test_playlist_stops_after_consecutive_bot_checks(monkeypatch, tmp_path, capsys):
+	entries = [{"url": f"https://y/{i}", "title": f"V{i}"} for i in range(1, 7)]
+	failing = {f"https://y/{i}": BOT_CHECK for i in (2, 3, 4, 5, 6)}
+	workflows = FakePlaylistWorkflows(entries, failing=failing)
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 1
+
+	attempted = [c[1] for c in workflows.calls if c[0] == "speakers"]
+	assert attempted == ["https://y/1", "https://y/2", "https://y/3", "https://y/4"]
+	err = capsys.readouterr().err
+	assert "bot check" in err.lower()
+	assert "stopped" in err.lower()
+
+
+def test_playlist_bot_check_streak_resets_on_success(monkeypatch, tmp_path, capsys):
+	entries = [{"url": f"https://y/{i}", "title": f"V{i}"} for i in range(1, 6)]
+	failing = {f"https://y/{i}": BOT_CHECK for i in (1, 2, 4, 5)}
+	workflows = FakePlaylistWorkflows(entries, failing=failing)
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 1
+
+	assert len([c for c in workflows.calls if c[0] == "speakers"]) == 5
+	capsys.readouterr()
+
+
+def test_playlist_records_unavailable_videos_and_skips_them_on_rerun(monkeypatch, tmp_path, capsys):
+	import json
+	workflows = FakePlaylistWorkflows(ENTRIES, failing={"https://y/2": TERMINATED})
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	# only unavailable videos missing: that is not a failure of the run
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+	err = capsys.readouterr().err
+	assert "1 unavailable" in err
+	assert "0 failed" in err
+	manifest = json.loads((tmp_path / ".reclip-playlist.json").read_text())
+	assert manifest["https://y/2"] == {"unavailable": TERMINATED}
+
+	rerun = FakePlaylistWorkflows(ENTRIES)
+	monkeypatch.setattr(cli, "_workflows", lambda: rerun)
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+	assert [c for c in rerun.calls if c[0] == "speakers"] == []
+	assert "unavailable" in capsys.readouterr().err
+
+
+def test_playlist_stop_summary_counts_reached_done_files_only(monkeypatch, tmp_path, capsys):
+	entries = [{"url": f"https://y/{i}", "title": f"V{i}"} for i in range(1, 6)]
+	(tmp_path / "5 - V5.txt").write_text("done\n")
+	failing = {f"https://y/{i}": BOT_CHECK for i in (1, 2, 3)}
+	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(entries, failing=failing))
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 1
+
+	# #4 and #5 were never looked at; #5's existing file isn't verified this run
+	assert "0/5 written or already present, 0 unavailable, 3 failed, 2 not attempted" in capsys.readouterr().err

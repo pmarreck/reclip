@@ -175,6 +175,10 @@ VIDEO_EXTENSIONS = frozenset({"3gp", "flv", "m4v", "mkv", "mov", "mp4", "webm"})
 YOUTUBE_AUDIO_EXTRACTOR_ARGS = (
     "--extractor-args", "youtube:player_client=android",
 )
+# oMLX's /v1/audio/transcriptions rejects larger uploads with HTTP 413.
+STT_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+STT_COMPACT_AUDIO_FILENAME = "audio_stt.m4a"
+STT_COMPACT_BITRATE = "32k"
 DIARIZED_SOURCE = "diarized"
 RAW_SOURCE = "transcript"
 PREFER_DIARIZED_ACTION_IDS = frozenset({
@@ -405,7 +409,8 @@ def _extract_audio_track(source_path, preferred_path, audio_codec=None):
             preferred_partial, "-y",
         ]
         result = _run_audio_extraction(copy_cmd, preferred_partial)
-        if result.returncode == 0 and os.path.isfile(preferred_partial):
+        if (result.returncode == 0 and os.path.isfile(preferred_partial)
+                and _audio_file_is_valid(preferred_partial)):
             os.replace(preferred_partial, preferred_path)
             return preferred_path
 
@@ -420,6 +425,12 @@ def _extract_audio_track(source_path, preferred_path, audio_codec=None):
         raise RuntimeError(_last_stderr_line(result))
     if not os.path.isfile(fallback_partial):
         raise RuntimeError("Audio extraction completed but no audio file was found")
+    if not _audio_file_is_valid(fallback_partial):
+        _remove_incomplete_file(fallback_partial)
+        raise RuntimeError(
+            "Downloaded media has no readable audio stream (the source may have "
+            "served an incomplete or video-only file); retry later"
+        )
     os.replace(fallback_partial, fallback_path)
     _remove_incomplete_file(preferred_path)
     return fallback_path
@@ -523,6 +534,54 @@ def _stt_bias_prompt(meta, explicit_prompt, enabled):
     return combined[:STT_BIAS_PROMPT_MAX_CHARS]
 
 
+def _stt_upload_path(url, audio_path):
+    """Audio file to send to the STT endpoint, within its upload cap.
+
+    oMLX answers 413 above STT_MAX_UPLOAD_BYTES. Oversized audio gets a cached
+    16 kHz mono AAC sibling: Whisper resamples to 16 kHz mono internally, so
+    the transcript is unaffected, and 32 kbps fits six hours in ~86 MB.
+    """
+    if os.path.getsize(audio_path) <= STT_MAX_UPLOAD_BYTES:
+        return audio_path
+    compact_path = cache.entry_path(url, STT_COMPACT_AUDIO_FILENAME)
+    if os.path.isfile(compact_path) and os.path.getsize(compact_path) <= STT_MAX_UPLOAD_BYTES:
+        return compact_path
+    partial_path = _partial_audio_path(compact_path)
+    _remove_incomplete_file(partial_path)
+    cmd = [
+        "ffmpeg", "-i", audio_path, "-map", "0:a:0", "-vn",
+        "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", STT_COMPACT_BITRATE,
+        partial_path, "-y",
+    ]
+    result = _run_audio_extraction(cmd, partial_path)
+    if result.returncode != 0 or not os.path.isfile(partial_path):
+        _remove_incomplete_file(partial_path)
+        raise RuntimeError(_last_stderr_line(result))
+    if os.path.getsize(partial_path) > STT_MAX_UPLOAD_BYTES:
+        _remove_incomplete_file(partial_path)
+        raise RuntimeError(
+            "Audio is too long for the speech-to-text upload limit even at "
+            f"{STT_COMPACT_BITRATE} mono ({STT_MAX_UPLOAD_BYTES} bytes)"
+        )
+    os.replace(partial_path, compact_path)
+    return compact_path
+
+
+def _transcribe_audio(url):
+    """Download (or reuse) audio and run STT on an upload-sized copy."""
+    audio_path = _stt_upload_path(url, _ensure_audio(url))
+    return llm_transcribe(
+        audio_path=audio_path,
+        url=cfg["stt_url"],
+        model=cfg["stt_model"],
+        api_key=cfg["stt_api_key"],
+        prompt=_stt_bias_prompt(_fetch_and_cache_metadata(url),
+                                cfg["stt_prompt"], cfg["stt_metadata_prompt"]),
+        api_key_hint="RECLIP_STT_API_KEY or RECLIP_API_KEY",
+        word_timestamps=cfg["stt_word_timestamps"],
+    )
+
+
 def _ensure_audio(url):
     """Ensure a reusable audio artifact exists in cache."""
     existing = _cached_audio_path(url)
@@ -579,17 +638,7 @@ def _ensure_transcript(url):
     text = cache.read_text(url, "transcript.txt")
     if text is not None:
         return text
-    audio_path = _ensure_audio(url)
-    result = llm_transcribe(
-        audio_path=audio_path,
-        url=cfg["stt_url"],
-        model=cfg["stt_model"],
-        api_key=cfg["stt_api_key"],
-        prompt=_stt_bias_prompt(_fetch_and_cache_metadata(url),
-                                cfg["stt_prompt"], cfg["stt_metadata_prompt"]),
-        api_key_hint="RECLIP_STT_API_KEY or RECLIP_API_KEY",
-        word_timestamps=cfg["stt_word_timestamps"],
-    )
+    result = _transcribe_audio(url)
     return _save_transcript(url, result["text"], segments=result.get("segments"))
 
 
@@ -889,17 +938,7 @@ def _diarize_sync(url):
         # Re-transcribe even when transcript.txt exists: pre-segments cache
         # entries have no timestamps to align speaker turns against.
         _log("diarize", "no cached segments — running transcription first")
-        audio_path = _ensure_audio(url)
-        result = llm_transcribe(
-            audio_path=audio_path,
-            url=cfg["stt_url"],
-            model=cfg["stt_model"],
-            api_key=cfg["stt_api_key"],
-            prompt=_stt_bias_prompt(_fetch_and_cache_metadata(url),
-                                    cfg["stt_prompt"], cfg["stt_metadata_prompt"]),
-            api_key_hint="RECLIP_STT_API_KEY or RECLIP_API_KEY",
-            word_timestamps=cfg["stt_word_timestamps"],
-        )
+        result = _transcribe_audio(url)
         _save_transcript(url, result["text"], segments=result.get("segments"))
         seg_raw = json.dumps(result.get("segments") or [])
     transcript_segments = json.loads(seg_raw)
