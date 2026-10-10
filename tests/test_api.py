@@ -2306,3 +2306,18 @@ class TestPlaylistEntriesAdapter:
         self._fake_run(monkeypatch, 1, "", "warning\nERROR: not a playlist\n")
         with pytest.raises(RuntimeError, match="ERROR: not a playlist"):
             app.playlist_entries("https://y/x")
+
+
+class TestDiarizeUrlCacheFirst:
+    def test_returns_cached_diarized_text_without_rerunning_pipeline(self, monkeypatch):
+        """Matches the web route: a finished diarization is reused, so a CLI
+        playlist resumed after a crash does not redo diarization + naming."""
+        import app
+        url = "https://example.com/cached-diarized"
+        app.cache.write_text(url, "transcript_diarized.txt", "Alice: hi")
+
+        def boom(_url):
+            raise AssertionError("pipeline rerun")
+        monkeypatch.setattr(app, "_diarize_sync", boom)
+
+        assert app.diarize_url(url) == "Alice: hi"

@@ -208,7 +208,7 @@ def test_playlist_writes_one_diarized_file_per_video_sequentially(monkeypatch, t
 	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 0
 
 	assert workflows.calls == [("playlist", PLAYLIST)] + [("speakers", e["url"]) for e in ENTRIES]
-	assert sorted(p.name for p in tmp_path.iterdir()) == [
+	assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".txt") == [
 		"1 - First - intro.txt", "2 - Second.txt", "3 - Third.txt",
 	]
 	assert (tmp_path / "2 - Second.txt").read_text() == "diarized https://y/2\n"
@@ -236,7 +236,7 @@ def test_playlist_continues_past_failures_and_reports_them(monkeypatch, tmp_path
 
 	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 1
 
-	assert sorted(p.name for p in tmp_path.iterdir()) == ["1 - First - intro.txt", "3 - Third.txt"]
+	assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".txt") == ["1 - First - intro.txt", "3 - Third.txt"]
 	err = capsys.readouterr().err
 	assert "boom for https://y/2" in err
 	assert "1 failed" in err
@@ -268,3 +268,60 @@ def test_playlist_with_no_entries_is_an_error(monkeypatch, tmp_path, capsys):
 
 	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 1
 	assert "no videos" in capsys.readouterr().err.lower()
+
+
+def test_playlist_resume_survives_reorder_insertion_and_retitle(monkeypatch, tmp_path, capsys):
+	"""Done-ness is keyed on video URL (manifest), not on the numbered filename,
+	which shifts when the playlist changes between runs."""
+	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(ENTRIES))
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+	first_files = sorted(p.name for p in tmp_path.iterdir() if not p.name.startswith("."))
+
+	changed = [{"url": "https://y/new", "title": "Brand new"}] + [
+		dict(ENTRIES[2], title="Third (remastered)"), ENTRIES[1], ENTRIES[0]]
+	workflows = FakePlaylistWorkflows(changed)
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	assert [c for c in workflows.calls if c[0] == "speakers"] == [("speakers", "https://y/new")]
+	files = sorted(p.name for p in tmp_path.iterdir() if not p.name.startswith("."))
+	assert files == sorted(first_files + ["1 - Brand new.txt"])
+	capsys.readouterr()
+
+
+def test_playlist_redoes_a_manifest_entry_whose_file_was_deleted(monkeypatch, tmp_path, capsys):
+	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(ENTRIES[:1]))
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+	(tmp_path / "1 - First - intro.txt").unlink()
+
+	workflows = FakePlaylistWorkflows(ENTRIES[:1])
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	assert ("speakers", "https://y/1") in workflows.calls
+	assert (tmp_path / "1 - First - intro.txt").is_file()
+	capsys.readouterr()
+
+
+def test_playlist_corrupt_manifest_warns_and_falls_back_to_filenames(monkeypatch, tmp_path, capsys):
+	(tmp_path / ".reclip-playlist.json").write_text("{not json")
+	(tmp_path / "1 - First - intro.txt").write_text("done\n")
+	workflows = FakePlaylistWorkflows(ENTRIES[:1])
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	assert ("speakers", "https://y/1") not in workflows.calls
+	assert "manifest" in capsys.readouterr().err.lower()
+
+
+def test_playlist_failure_leaves_no_partial_or_manifest_entry(monkeypatch, tmp_path, capsys):
+	monkeypatch.setattr(cli, "_workflows",
+		lambda: FakePlaylistWorkflows(ENTRIES[:2], failing={"https://y/2"}))
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 1
+
+	import json
+	manifest = json.loads((tmp_path / ".reclip-playlist.json").read_text())
+	assert manifest == {"https://y/1": "1 - First - intro.txt"}
+	assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".partial")] == []
+	capsys.readouterr()

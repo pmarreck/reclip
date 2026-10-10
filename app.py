@@ -1948,6 +1948,9 @@ def transcribe_url(url):
 
 def diarize_url(url):
     """Return the cached-or-new speaker-labelled transcript from the web pipeline."""
+    cached = cache.read_text(url, "transcript_diarized.txt")
+    if cached is not None:
+        return cached
     return _diarize_sync(url)
 
 

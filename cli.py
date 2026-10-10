@@ -2,6 +2,7 @@
 """ReClip command-line interface for the web application's media workflows."""
 
 import argparse
+import json
 import os
 import platform
 import re
@@ -71,6 +72,35 @@ def _write_text_atomic(path, text):
 	os.replace(tmp, path)
 
 
+PLAYLIST_MANIFEST = ".reclip-playlist.json"
+
+
+def _load_manifest(path):
+	"""Video URL -> output filename from earlier runs; empty (with a warning)
+	if missing or unreadable, so resume falls back to filename matching."""
+	if not os.path.exists(path):
+		return {}
+	try:
+		with open(path, encoding="utf-8") as fh:
+			data = json.load(fh)
+		if not isinstance(data, dict):
+			raise ValueError("not an object")
+		return data
+	except (OSError, ValueError) as e:
+		print(f"Warning: ignoring unreadable playlist manifest {path}: {e}", file=sys.stderr)
+		return {}
+
+
+def _done_path(out_dir, manifest, url, default_name):
+	"""Where this video's finished transcript already lives, or None. Keyed on
+	URL first so playlist reorders/inserts/retitles don't cause redo or dupes."""
+	recorded = manifest.get(url)
+	if recorded and os.path.exists(os.path.join(out_dir, recorded)):
+		return os.path.join(out_dir, recorded)
+	default_path = os.path.join(out_dir, default_name)
+	return default_path if os.path.exists(default_path) else None
+
+
 def cmd_info(args):
 	"""Fetch video metadata without downloading the media."""
 	info = _workflows().info_url(args.url)
@@ -106,7 +136,8 @@ def cmd_speakers(args):
 
 def cmd_playlist(args):
 	"""Transcribe every video in a playlist, one at a time, into numbered
-	per-title files. Existing files are skipped so reruns resume; a failed
+	per-title files. Resumable: a manifest maps each video URL to its file, so
+	reruns skip finished videos even after the playlist changes; a failed
 	video is reported and the run continues."""
 	workflows = _workflows()
 	entries = workflows.playlist_entries(args.url)
@@ -115,30 +146,41 @@ def cmd_playlist(args):
 		return 1
 	transcribe = workflows.transcribe_url if args.no_speakers else workflows.diarize_url
 	os.makedirs(args.out_dir, exist_ok=True)
+	manifest_path = os.path.join(args.out_dir, PLAYLIST_MANIFEST)
+	manifest = _load_manifest(manifest_path)
 	total = len(entries)
 	failures = []
 	for index, entry in enumerate(entries, 1):
-		path = os.path.join(args.out_dir, playlist_filename(index, total, entry.get("title")))
-		label = f"[{index}/{total}] {entry.get('title') or entry['url']}"
-		if os.path.exists(path):
-			print(f"{label}: skip (exists)", file=sys.stderr)
+		url = entry["url"]
+		name = playlist_filename(index, total, entry.get("title"))
+		label = f"[{index}/{total}] {entry.get('title') or url}"
+		done = _done_path(args.out_dir, manifest, url, name)
+		if done:
+			print(f"{label}: skip (done: {os.path.basename(done)})", file=sys.stderr)
+			if manifest.get(url) != os.path.basename(done):
+				manifest[url] = os.path.basename(done)
+				_write_text_atomic(manifest_path, json.dumps(manifest, indent=1, ensure_ascii=False))
 			continue
 		print(f"{label}: transcribing", file=sys.stderr)
+		path = os.path.join(args.out_dir, name)
 		try:
-			_write_text_atomic(path, transcribe(entry["url"]))
+			_write_text_atomic(path, transcribe(url))
 		except KeyboardInterrupt:
 			raise
 		except Exception as e:
-			failures.append((index, entry["url"], e))
+			failures.append((index, url, e))
 			print(f"{label}: FAILED: {e}", file=sys.stderr)
 			continue
+		manifest[url] = name
+		_write_text_atomic(manifest_path, json.dumps(manifest, indent=1, ensure_ascii=False))
 		print(path)
-	done = total - len(failures)
-	print(f"Playlist: {done}/{total} written or already present, {len(failures)} failed", file=sys.stderr)
+	done_count = total - len(failures)
+	print(f"Playlist: {done_count}/{total} written or already present, {len(failures)} failed", file=sys.stderr)
 	for index, url, e in failures:
 		print(f"  #{index} {url}: {e}", file=sys.stderr)
+	if failures:
+		print("Rerun the same command to retry failures; finished videos are skipped.", file=sys.stderr)
 	return 1 if failures else 0
-
 
 def _action_field(action, name, default=None):
 	if isinstance(action, dict):
