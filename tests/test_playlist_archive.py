@@ -141,3 +141,9 @@ def test_vanished_playlists_are_listed_in_prev_order_excluding_failed():
 
 	assert pa.vanished_playlists(prev, curr) == ["P2"]
 	assert pa.vanished_playlists(None, curr) == []
+
+
+def test_report_summary_uses_singular_counts():
+	gone = [{"playlist_id": "P1", "playlist": "A", "id": "a", "title": "T", "channel": "", "status": "deleted"}]
+	text = pa.render_report("2026-10-18", "2026-10-11", gone, failed=[], vanished=[("B", "B.txt")])
+	assert "1 video from 1 playlist, and 1 playlist disappeared." in text

@@ -125,6 +125,10 @@ def _search_link(title):
 	return f"[search](https://www.youtube.com/results?search_query={quote_plus(title)})"
 
 
+def _count(n, noun):
+	return f"{n} {noun}" + ("" if n == 1 else "s")
+
+
 def _grouped(items):
 	out = {}
 	for item in items:
@@ -142,9 +146,9 @@ def render_report(date, prev_date, gone, failed, vanished=()):
 		lines.append(f"Compared with the {prev_date} snapshot: Nothing went missing.")
 	else:
 		count = len({g["playlist_id"] for g in gone})
-		summary = f"{len(gone)} videos from {count} playlists" if gone else "no videos"
+		summary = f"{_count(len(gone), 'video')} from {_count(count, 'playlist')}" if gone else "no videos"
 		if vanished:
-			summary += f", and {len(vanished)} playlists disappeared"
+			summary += f", and {_count(len(vanished), 'playlist')} disappeared"
 		lines.append(f"Compared with the {prev_date} snapshot: {summary}.")
 	unavailable = [g for g in gone if g["status"] != DROPPED]
 	dropped = [g for g in gone if g["status"] == DROPPED]
