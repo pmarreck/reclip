@@ -4,6 +4,9 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    # yt-dlp tracks YouTube's countermeasures (bot checks, SABR), so it gets
+    # its own nixpkgs pin, bumped alone with `nix flake update nixpkgs-ytdlp`.
+    nixpkgs-ytdlp.url = "github:NixOS/nixpkgs/nixos-unstable";
     # Speaker diarization C FFI (sibling project). Provides lib/include/bin;
     # consumed via ctypes in diarizer.py.
     speakrs-ffi = {
@@ -12,10 +15,11 @@
     };
   };
 
-  outputs = { self, nixpkgs, flake-utils, speakrs-ffi }:
+  outputs = { self, nixpkgs, nixpkgs-ytdlp, flake-utils, speakrs-ffi }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
+        yt-dlp = nixpkgs-ytdlp.legacyPackages.${system}.yt-dlp;
 
         python = pkgs.python312;
 
@@ -53,7 +57,7 @@
             cp -r app.py cli.py config.py cache.py llm_client.py service.py media_extractor.py actions.py diarizer.py speakers.py paragraphize.py templates static assets $out/share/reclip/
             makeWrapper ${pythonEnv}/bin/python $out/bin/reclip \
               --add-flags "$out/share/reclip/app.py" \
-              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.ffmpeg pkgs.yt-dlp pkgs.gallery-dl ]} \
+              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.ffmpeg yt-dlp pkgs.gallery-dl ]} \
               ${pkgs.lib.optionalString (speakrsPkg != null) ''--set-default RECLIP_SPEAKRS_LIB "${speakrsLib}" --set-default ORT_DYLIB_PATH "${speakrsOrtLib}"''}
           '';
         };
@@ -64,7 +68,7 @@
         # (an indirect GC root), so the service file names only stable links.
         packages.runtime = pkgs.buildEnv {
           name = "reclip-runtime";
-          paths = [ pythonEnv pkgs.ffmpeg pkgs.yt-dlp pkgs.gallery-dl ];
+          paths = [ pythonEnv pkgs.ffmpeg yt-dlp pkgs.gallery-dl ];
           pathsToLink = [ "/bin" ];
           postBuild = pkgs.lib.optionalString (speakrsPkg != null) ''
             mkdir -p $out/lib
@@ -77,7 +81,7 @@
           buildInputs = [
             pythonEnv
             pkgs.ffmpeg
-            pkgs.yt-dlp
+            yt-dlp
             pkgs.gallery-dl
           ];
 

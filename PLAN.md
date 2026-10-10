@@ -64,8 +64,9 @@ maintained_by: agent
 - [x] STT upload > 100 MB: send a cached 16 kHz mono 32k AAC `audio_stt.m4a`
       (2h02m: 118.6 MB -> 30.2 MB in 15 s). 2026-10-10 08:30 EDT.
 - [ ] Rerun the playlist (manifest skips the 55 done); started by Claude 2026-10-10.
-- [ ] yt-dlp in the flake is 2026.07.04 (>90 days); a newer one may cope
-      better with SABR/bot checks. Needs a flake.lock bump; ask Peter.
+- [x] yt-dlp pinned via its own `nixpkgs-ytdlp` input (bump alone with
+      `nix flake update nixpkgs-ytdlp`): 2026.07.04 -> 2026.08.19, the newest
+      in nixos-unstable as of 2026-10-08. Service runtime rebuilt. 2026-10-10 08:40 EDT.
 - [x] Answered local tool-calling model question; Peter will evaluate
       gpt-oss-120B and GLM-5.1 quants (no Qwen). 2026-10-10 01:15 EDT.
 
