@@ -58,6 +58,21 @@
           '';
         };
 
+        # Interpreter, tools and diarization dylibs for the launchd/systemd
+        # service, which runs live source from the checkout. service.py
+        # realizes this with `nix build .#runtime --out-link .service-runtime`
+        # (an indirect GC root), so the service file names only stable links.
+        packages.runtime = pkgs.buildEnv {
+          name = "reclip-runtime";
+          paths = [ pythonEnv pkgs.ffmpeg pkgs.yt-dlp pkgs.gallery-dl ];
+          pathsToLink = [ "/bin" ];
+          postBuild = pkgs.lib.optionalString (speakrsPkg != null) ''
+            mkdir -p $out/lib
+            ln -s ${speakrsLib} $out/lib/
+            ln -s ${speakrsOrtLib} $out/lib/
+          '';
+        };
+
         devShells.default = pkgs.mkShell {
           buildInputs = [
             pythonEnv

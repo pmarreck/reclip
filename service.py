@@ -56,6 +56,39 @@ def _captured_env():
 	return env
 
 
+RUNTIME_LINK_NAME = ".service-runtime"
+STORE_PREFIX = "/nix/store/"
+# Env vars that name a store dylib; the runtime package links each into lib/.
+RUNTIME_LIB_VARS = ("RECLIP_SPEAKRS_LIB", "ORT_DYLIB_PATH")
+
+
+def build_service_runtime(project_dir, out_link):
+	"""Realize the flake's `runtime` package (python env, ffmpeg, yt-dlp,
+	gallery-dl, diarization dylibs) at `out_link`. `nix build --out-link`
+	registers an indirect GC root, so the service's interpreter and tools
+	survive `nix-collect-garbage` while source stays live in the checkout."""
+	result = subprocess.run(
+		["nix", "build", f"{project_dir}#runtime", "--out-link", out_link],
+		capture_output=True, text=True, timeout=1800,
+	)
+	if result.returncode != 0:
+		raise RuntimeError(f"nix build of service runtime failed: {result.stderr.strip().splitlines()[-1:]}")
+
+
+def _service_env(env, runtime_dir):
+	"""Rewrite a captured env so the service file names no GC-able store path:
+	PATH becomes runtime bin + existing non-store dirs (order kept), and
+	known dylib vars are redirected to the runtime's lib/ links."""
+	out = dict(env)
+	kept = [d for d in env.get("PATH", "").split(":")
+		if d and not d.startswith(STORE_PREFIX) and os.path.isdir(d)]
+	out["PATH"] = ":".join([os.path.join(runtime_dir, "bin")] + kept)
+	for var in RUNTIME_LIB_VARS:
+		if out.get(var, "").startswith(STORE_PREFIX):
+			out[var] = os.path.join(runtime_dir, "lib", os.path.basename(out[var]))
+	return out
+
+
 def _plist_xml_escape(s):
 	"""Escape a string for safe inclusion in plist XML."""
 	return xml_escape(s, {'"': "&quot;", "'": "&apos;"})
@@ -130,10 +163,14 @@ def build_systemd_unit(python_path, app_py, project_dir, env):
 class ServiceManager:
 	"""Install/uninstall ReClip+ as a user-level service on macOS or Linux."""
 
-	def __init__(self, project_dir=None, python_path=None, env=None):
+	def __init__(self, project_dir=None, python_path=None, env=None, runtime_builder=build_service_runtime):
 		self.platform = detect_platform()
 		self.project_dir = project_dir or os.path.dirname(os.path.abspath(__file__))
-		self.python_path = python_path or sys.executable
+		self.runtime_dir = os.path.join(self.project_dir, RUNTIME_LINK_NAME)
+		self.runtime_builder = runtime_builder
+		# Live source, GC-rooted interpreter: never sys.executable, which is a
+		# raw store path when installed from the devshell.
+		self.python_path = python_path or os.path.join(self.runtime_dir, "bin", "python")
 		self.app_py = os.path.join(self.project_dir, "app.py")
 		self.env = env if env is not None else _captured_env()
 
@@ -154,14 +191,15 @@ class ServiceManager:
 		return self.platform in ("darwin", "linux")
 
 	def _render(self):
+		env = _service_env(self.env, self.runtime_dir)
 		if self.platform == "darwin":
 			os.makedirs(self.log_dir, exist_ok=True)
 			return build_plist(
-				self.python_path, self.app_py, self.project_dir, self.env, self.log_dir
+				self.python_path, self.app_py, self.project_dir, env, self.log_dir
 			)
 		if self.platform == "linux":
 			return build_systemd_unit(
-				self.python_path, self.app_py, self.project_dir, self.env
+				self.python_path, self.app_py, self.project_dir, env
 			)
 		raise RuntimeError(f"Unsupported platform: {self.platform}")
 
@@ -205,6 +243,10 @@ class ServiceManager:
 		"""Write service file and start the service. Idempotent (replaces existing)."""
 		if not self.supported():
 			raise RuntimeError(f"Service management not supported on {self.platform}")
+
+		# Realize the runtime first: a failed nix build must not take down the
+		# currently installed service.
+		self.runtime_builder(self.project_dir, self.runtime_dir)
 
 		# Stop existing first so we don't have two processes fighting for the port
 		if os.path.isfile(self.service_path):

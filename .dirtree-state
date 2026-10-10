@@ -16,6 +16,7 @@ annotate=[
 	llm_client.py = OpenAI-compatible STT/chat/TTS client with actionable backend config errors and oMLX stale-model recovery.
 	paragraphize.py = Lossless timestamp- and sentence-aware paragraph formatter for raw STT transcripts.
 	secrets.ini.example = Template for ~/.config/reclip+/secrets.ini — API keys for service processes that lack shell env
+	service.py = launchd/systemd user-service installer; live app.py + GC-rooted .service-runtime (flake packages.runtime), store-free env
 	speakers.py = Pure speaker pipeline: word/segment merge vs turns, diarized formatting, LLM naming prompt/parse/confidence-gate
 	templates/index.html = Single-page UI; cached cards retain artifact type and download locally, with Firefox-compatible Copy and text workflow controls.
 	tests/conftest.py = Pytest fixtures isolate both cache and transient download write boundaries.

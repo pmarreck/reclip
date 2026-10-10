@@ -1,4 +1,5 @@
 """Tests for service file generation. Does not actually install."""
+import pathlib
 import os
 import sys
 import pytest
@@ -271,3 +272,128 @@ class TestHostNotBaked:
 		from service import _captured_env
 		env = _captured_env()
 		assert env.get("HOST") == "0.0.0.0"
+
+
+class TestServicePathHygiene:
+	"""The installed service must survive `nix-collect-garbage` and nix updates.
+
+	Installing from a nix devshell used to bake that shell's raw
+	`/nix/store/<hash>-...` interpreter, PATH entries and dylib paths into the
+	service file, plus PATH dirs that no longer exist (a deleted
+	`~/.volta/bin`). GC can delete any store path the service file names,
+	which strands the service. The service keeps running live source
+	(`<project>/app.py`) but takes its interpreter, tools and dylibs from
+	`<project>/.service-runtime`, a GC-rooted `nix build` out-link.
+	Classifier over sets: store paths and missing dirs are dropped, real
+	directories survive in order (specificity corpus, so dropping everything
+	cannot pass).
+	"""
+
+	STORE_PYTHON = "/nix/store/9xwcvvm1mkfywqwr7x83d2zi06rf01sv-python3-3.12.13-env/bin/python"
+	STORE_DIRS = (
+		"/nix/store/acjj5idqmabj4haw3p2by1jy9jjc590b-ffmpeg-9.0-bin/bin",
+		"/nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin",
+	)
+	STORE_SPEAKRS = "/nix/store/aaaa-speakrs-ffi-0.1/lib/libspeakrs_ffi.dylib"
+	STORE_ORT = "/nix/store/bbbb-onnxruntime-1.22/lib/libonnxruntime.dylib"
+
+	def _manager(self, tmp_path, monkeypatch, env, builder=None):
+		from service import ServiceManager
+		monkeypatch.setattr(sys, "executable", self.STORE_PYTHON)  # installing from a devshell
+		proj = tmp_path / "proj"
+		(proj / ".service-runtime" / "bin").mkdir(parents=True)
+		kwargs = {"runtime_builder": builder} if builder else {}
+		mgr = ServiceManager(project_dir=str(proj), env=env, **kwargs)
+		mgr.platform = "darwin"
+		mgr.log_dir = str(tmp_path / "logs")
+		return mgr
+
+	def _render_darwin(self, tmp_path, monkeypatch, env):
+		import plistlib
+		return plistlib.loads(self._manager(tmp_path, monkeypatch, env)._render().encode())
+
+	def _mixed_path(self, tmp_path):
+		keep_a = tmp_path / "stable_a"
+		keep_b = tmp_path / "stable_b"
+		keep_a.mkdir()
+		keep_b.mkdir()
+		missing = tmp_path / "gone" / ".volta" / "bin"
+		entries = [self.STORE_DIRS[0], str(keep_a), str(missing), self.STORE_DIRS[1], str(keep_b)]
+		return ":".join(entries), [str(keep_a), str(keep_b)]
+
+	def _env(self, tmp_path):
+		path_value, kept = self._mixed_path(tmp_path)
+		return {
+			"PATH": path_value,
+			"RECLIP_SPEAKRS_LIB": self.STORE_SPEAKRS,
+			"ORT_DYLIB_PATH": self.STORE_ORT,
+			"RECLIP_API_KEY": "sk-keep",
+			"HOME": "/Users/u",
+			"RECLIP_RUNNING_AS_SERVICE": "1",
+		}, kept
+
+	def test_program_arguments_run_live_source_with_runtime_python(self, tmp_path, monkeypatch):
+		env, _ = self._env(tmp_path)
+		plist = self._render_darwin(tmp_path, monkeypatch, env)
+		runtime = str(tmp_path / "proj" / ".service-runtime")
+		assert plist["ProgramArguments"] == [
+			f"{runtime}/bin/python", str(tmp_path / "proj" / "app.py"),
+		]
+
+	def test_no_env_value_names_the_nix_store(self, tmp_path, monkeypatch):
+		env, _ = self._env(tmp_path)
+		rendered = self._render_darwin(tmp_path, monkeypatch, env)["EnvironmentVariables"]
+		assert {k: v for k, v in rendered.items() if "/nix/store/" in v} == {}
+
+	def test_dylib_vars_point_at_runtime_lib_links(self, tmp_path, monkeypatch):
+		env, _ = self._env(tmp_path)
+		rendered = self._render_darwin(tmp_path, monkeypatch, env)["EnvironmentVariables"]
+		lib = str(tmp_path / "proj" / ".service-runtime" / "lib")
+		assert rendered["RECLIP_SPEAKRS_LIB"] == f"{lib}/libspeakrs_ffi.dylib"
+		assert rendered["ORT_DYLIB_PATH"] == f"{lib}/libonnxruntime.dylib"
+
+	def test_non_store_values_pass_through_unchanged(self, tmp_path, monkeypatch):
+		env, _ = self._env(tmp_path)
+		rendered = self._render_darwin(tmp_path, monkeypatch, env)["EnvironmentVariables"]
+		for k in ("RECLIP_API_KEY", "HOME", "RECLIP_RUNNING_AS_SERVICE"):
+			assert rendered[k] == env[k]
+
+	def test_path_is_runtime_bin_then_real_dirs_in_order(self, tmp_path, monkeypatch):
+		env, kept = self._env(tmp_path)
+		rendered = self._render_darwin(tmp_path, monkeypatch, env)["EnvironmentVariables"]
+		runtime_bin = str(tmp_path / "proj" / ".service-runtime" / "bin")
+		assert rendered["PATH"].split(":") == [runtime_bin] + kept
+
+	def test_install_realizes_runtime_before_writing_service_file(self, tmp_path, monkeypatch):
+		import subprocess as sp
+		events = []
+		monkeypatch.setattr(sp, "run", lambda cmd, **kw: events.append(("run", cmd[:2])) or
+			type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+		env, _ = self._env(tmp_path)
+		mgr = self._manager(tmp_path, monkeypatch, env,
+			builder=lambda proj, out: events.append(("build", proj, out)))
+		mgr.service_path = str(tmp_path / "agents" / "com.reclip.server.plist")
+
+		mgr.install()
+
+		proj = str(tmp_path / "proj")
+		assert events[0] == ("build", proj, f"{proj}/.service-runtime")
+		assert ("run", ["launchctl", "bootstrap"]) in events
+		assert "/nix/store/" not in pathlib.Path(mgr.service_path).read_text()
+
+	def test_default_builder_gc_roots_the_flake_runtime_via_out_link(self, monkeypatch):
+		import subprocess as sp
+		from service import build_service_runtime
+		calls = []
+		monkeypatch.setattr(sp, "run", lambda cmd, **kw: calls.append(cmd) or
+			type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+		build_service_runtime("/p/reclip", "/p/reclip/.service-runtime")
+		assert calls == [["nix", "build", "/p/reclip#runtime", "--out-link", "/p/reclip/.service-runtime"]]
+
+	def test_default_builder_surfaces_nix_failure(self, monkeypatch):
+		import subprocess as sp
+		from service import build_service_runtime
+		monkeypatch.setattr(sp, "run", lambda cmd, **kw:
+			type("R", (), {"returncode": 1, "stdout": "", "stderr": "warning\nerror: flake has no runtime\n"})())
+		with pytest.raises(RuntimeError, match="flake has no runtime"):
+			build_service_runtime("/p", "/p/.service-runtime")

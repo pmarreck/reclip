@@ -14,3 +14,4 @@ result-*
 AGENTS.md
 CLAUDE.md
 secrets.ini
+.service-runtime

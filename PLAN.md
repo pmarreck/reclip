@@ -28,23 +28,21 @@ maintained_by: agent
       segfaults on aarch64-darwin. Full system build realized and GC-rooted
       (`darwin-system-26.11.4cff07d`, verified mise present, gemini absent, node
       absent). Completed 2026-10-06 23:38 EDT.
-- [ ] Peter: `ixnay reify no-update` (plain `reify` re-runs `nix flake update`
-      and moves the lock), then commit `~/.config/nix` once the switch is clean.
-      2026-10-10 01:10 EDT: not applied yet. Newest generation is still
-      system-95 (Aug 6) and the last ixnay log is the 2026-10-06 17:25 recode
-      failure, so the post-pin reify never ran or never logged.
-- [ ] After the switch: Trash `com.omlx.app.plist` and its
-      `.before-reclip-path-20260827` backup, reboot, then verify oMLX's
-      LaunchServices job PATH, a single instance on :8000, and an M4A probe.
-      Curiosity poke: no GUI app should depend on Apple's `/usr/bin` tools
-      winning.
-- [ ] TDD service plist hygiene: red tests written 2026-10-06 23:50 EDT
-      (`TestServicePathHygiene`, uncommitted). `ProgramArguments` uses
-      `sys.executable` (a raw store python) and PATH snapshots store dirs plus
-      dead `~/.volta`. Awaiting Peter: A) run the GC-rooted wrapped package
-      (frozen code, rebuild per change) or B) live source with a GC-rooted
-      runtime env. Curiosity poke: filtering PATH alone would strip the only
-      route to ffmpeg/yt-dlp, so ship it together with A or B.
+- [x] Switch applied (`darwin-system-26.11.4cff07d`, launchctl PATH line in
+      activate) and `~/.config` committed (3ca8f2b). Completed 2026-10-10
+      01:20 EDT.
+- [x] oMLX LaunchAgent plist and its backup moved to Trash; the loaded job
+      runs until reboot, then the Login Item owns oMLX. 2026-10-10 01:20 EDT.
+- [ ] Peter reboots; then verify oMLX's LaunchServices job PATH, a single
+      instance on :8000, and an M4A probe. Curiosity poke: no GUI app should
+      depend on Apple's `/usr/bin` tools winning.
+- [x] Service plist hygiene (Peter chose live source): `packages.runtime`
+      buildEnv realized to `.service-runtime` (indirect GC root) by
+      `install()` before teardown; plist names runtime python + live app.py,
+      PATH = runtime bin + existing non-store dirs, dylib vars -> runtime lib
+      links. Reinstalled live: 0 store refs, service up on :8899, diarization
+      probe passes with the exact service env. Completed 2026-10-10 01:35 EDT.
+      Curiosity poke: the web UI's Install button now waits on `nix build`.
 
 ## Active: Playlist batch transcription (2026-10-10)
 - [x] `reclip playlist URL [-o DIR] [--no-speakers]`: diarized transcript per
@@ -54,7 +52,8 @@ maintained_by: agent
       Curiosity poke: private/deleted entries ("[Private video]") fail per-item
       and are listed in the summary; a reordered playlist renumbers files.
 - [ ] Peter: run it on the ~100-video playlist.
-- [ ] Answer: best local tool-calling model for M4 Max 128 GB vs Gemma 4.
+- [x] Answered local tool-calling model question; Peter will evaluate
+      gpt-oss-120B and GLM-5.1 quants (no Qwen). 2026-10-10 01:15 EDT.
 
 ## Completed: Duration-aware media download deadline (2026-08-30)
 - [x] Replace the five-minute yt-dlp payload deadline with a last-resort
