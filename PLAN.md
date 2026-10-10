@@ -6,6 +6,23 @@ maintained_by: agent
 
 # PLAN
 
+## Someday: rewrite ReClip+ out of Python (Peter, 2026-10-10)
+- [ ] Port ReClip+ to a better language; Peter floated it as his first real
+      Roc project. Keep new Python minimal until then, with pure cores
+      (filenames, playlist resume, playlist snapshot diff) separated from I/O
+      so they port cleanly.
+
+## Active: Weekly playlist snapshot + "Gone Missing" report (2026-10-10)
+- [ ] Move `safe_filename` to `filenames.py` (refactor under existing tests).
+- [ ] Pure core `playlist_archive.py`: placeholder classifier, known-title
+      ledger keyed on video ID, gone-missing diff (placeholder vs dropped),
+      titles-file and report renderers, case-insensitive filename dedupe.
+      Curiosity poke: a failed playlist fetch must carry last week's entries
+      forward, never report the whole playlist as dropped.
+- [ ] `reclip playlists snapshot` into ~/Documents/YouTube Playlists, with
+      `Gone Missing/YYYY-MM-DD.md`; stale generated .txt files go to Trash.
+- [ ] Weekly launchd job, Sunday 03:00, via the GC-rooted service runtime.
+
 ## Active: oMLX launch-path race after reboot (2026-10-06)
 - [x] Diagnose "ffmpeg not found" on transcription. Completed 2026-10-06
       13:54 EDT: after the 2026-10-04 reboot, macOS reopen-at-login launched a

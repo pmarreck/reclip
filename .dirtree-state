@@ -13,6 +13,7 @@ annotate=[
 	cli.py = argparse CLI over app.py workflows; playlist batch (safe_filename/playlist_filename, resumable atomic per-video files)
 	config.py = Loads ReClip settings; Turbo Whisper is the default STT for reliable word-timestamped long-form transcription.
 	diarizer.py = ctypes binding to libspeakrs_ffi (RECLIP_SPEAKRS_LIB); ffmpeg f32le decode helper
+	filenames.py = Portable filename rules (safe_filename) shared by playlist transcripts and title snapshots
 	llm_client.py = OpenAI-compatible STT/chat/TTS client with actionable backend config errors and oMLX stale-model recovery.
 	paragraphize.py = Lossless timestamp- and sentence-aware paragraph formatter for raw STT transcripts.
 	secrets.ini.example = Template for ~/.config/reclip+/secrets.ini — API keys for service processes that lack shell env
