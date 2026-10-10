@@ -23,7 +23,9 @@ maintained_by: agent
 - [x] `reclip playlists snapshot` into ~/Documents/YouTube Playlists, with
       `Gone Missing/YYYY-MM-DD.md`; a renamed playlist's old file goes to Trash.
       Browser from RECLIP_YOUTUBE_ACCOUNT_BROWSER. Done 2026-10-10 10:30 EDT.
-- [ ] Weekly launchd job, Sunday 03:00, via the GC-rooted service runtime.
+- [x] Weekly launchd job, Sunday 03:00, via the GC-rooted service runtime
+      (`reclip playlists schedule`). Installed and kickstarted once; it reads
+      Firefox Nightly cookies under launchd. 2026-10-10 10:35 EDT.
 
 ## Active: oMLX launch-path race after reboot (2026-10-06)
 - [x] Diagnose "ffmpeg not found" on transcription. Completed 2026-10-06

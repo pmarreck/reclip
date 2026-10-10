@@ -57,7 +57,7 @@ def fetch_library(browser, today, run, sleep, delay, log):
 			for e in data.get("entries") or [] if e and e.get("id")
 		]
 		playlists[pid] = {"title": title, "url": url, "entries": entries}
-		log(f"[{i}/{len(listing)}] {title}: {len(entries)} videos")
+		log(f"[{i}/{len(listing)}] {title}: {pa.count_noun(len(entries), 'video')}")
 	return {"date": today, "playlists": playlists, "failed": failed}, names
 
 
