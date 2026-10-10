@@ -1453,40 +1453,50 @@ def restart_server():
     }), 202
 
 
+def playlist_entries(url):
+    """List a playlist's videos in order via yt-dlp --flat-playlist (no media
+    fetched). Shared by the web route and `reclip playlist`; entries without
+    a URL and unparseable lines are dropped. Raises RuntimeError with yt-dlp's
+    last stderr line on failure."""
+    cmd = ["yt-dlp", "-j", "--flat-playlist", url]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Timed out fetching playlist info")
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip().split("\n")[-1])
+
+    entries = []
+    for line in result.stdout.strip().split("\n"):
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        entry_url = item.get("url") or item.get("webpage_url") or ""
+        if not entry_url:
+            continue
+        entries.append({
+            "url": entry_url,
+            "title": item.get("title", ""),
+            "duration": item.get("duration"),
+            "thumbnail": item.get("thumbnail", ""),
+        })
+    return entries
+
+
 @app.route("/api/playlist", methods=["POST"])
 def playlist():
     data = request.json
     url = data.get("url", "").strip()
     if not url:
         return jsonify({"error": "No URL provided"}), 400
-
-    cmd = ["yt-dlp", "-j", "--flat-playlist", url]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if result.returncode != 0:
-            return jsonify({"error": result.stderr.strip().split("\n")[-1]}), 400
-
-        entries = []
-        for line in result.stdout.strip().split("\n"):
-            if not line.strip():
-                continue
-            try:
-                item = json.loads(line)
-                entries.append({
-                    "url": item.get("url", item.get("webpage_url", "")),
-                    "title": item.get("title", ""),
-                    "duration": item.get("duration"),
-                    "thumbnail": item.get("thumbnail", ""),
-                })
-            except json.JSONDecodeError:
-                continue
-
-        urls = [entry["url"] for entry in entries if entry.get("url")]
-        return jsonify({"entries": entries, "urls": urls})
-    except subprocess.TimeoutExpired:
-        return jsonify({"error": "Timed out fetching playlist info"}), 400
+        entries = playlist_entries(url)
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+    return jsonify({"entries": entries, "urls": [entry["url"] for entry in entries]})
 
 
 @app.route("/api/transcribe", methods=["POST"])

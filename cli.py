@@ -2,7 +2,9 @@
 """ReClip command-line interface for the web application's media workflows."""
 
 import argparse
+import os
 import platform
+import re
 import sys
 
 
@@ -36,6 +38,39 @@ def _parse_params(raw_params):
 	return params
 
 
+# Room for "NNN - " and ".txt" under the common 255-byte filename limit.
+MAX_TITLE_BYTES = 200
+_FILENAME_DROP = re.compile(r'[?*<>]')
+_FILENAME_DASH = re.compile(r'[/\\|]')
+_FILENAME_SPACE = re.compile(r'[\x00-\x1f\x7f\s]+')
+_FILENAME_EDGES = " .-"
+
+
+def safe_filename(title):
+	"""Turn a video title into a portable filename stem (macOS/Linux/Windows):
+	drops or substitutes reserved characters, collapses whitespace, and
+	truncates on a UTF-8 code-point boundary."""
+	name = (title or "").replace(":", " - ").replace('"', "'")
+	name = _FILENAME_DASH.sub("-", _FILENAME_DROP.sub("", name))
+	name = _FILENAME_SPACE.sub(" ", name).strip(_FILENAME_EDGES)
+	name = name.encode("utf-8")[:MAX_TITLE_BYTES].decode("utf-8", "ignore").strip(_FILENAME_EDGES)
+	return name or "untitled"
+
+
+def playlist_filename(index, total, title):
+	"""Number files by playlist position, zero-padded so they sort in order."""
+	return f"{index:0{len(str(total))}d} - {safe_filename(title)}.txt"
+
+
+def _write_text_atomic(path, text):
+	"""Write via a sibling temp file + rename so an interrupted run never
+	leaves a partial file that a resumed run would mistake for done."""
+	tmp = f"{path}.partial"
+	with open(tmp, "w", encoding="utf-8") as fh:
+		fh.write(text if text.endswith("\n") else text + "\n")
+	os.replace(tmp, path)
+
+
 def cmd_info(args):
 	"""Fetch video metadata without downloading the media."""
 	info = _workflows().info_url(args.url)
@@ -67,6 +102,42 @@ def cmd_speakers(args):
 	"""Print the opt-in diarized transcript with speaker labels."""
 	print(_workflows().diarize_url(args.url))
 	return 0
+
+
+def cmd_playlist(args):
+	"""Transcribe every video in a playlist, one at a time, into numbered
+	per-title files. Existing files are skipped so reruns resume; a failed
+	video is reported and the run continues."""
+	workflows = _workflows()
+	entries = workflows.playlist_entries(args.url)
+	if not entries:
+		print("Error: no videos found in playlist", file=sys.stderr)
+		return 1
+	transcribe = workflows.transcribe_url if args.no_speakers else workflows.diarize_url
+	os.makedirs(args.out_dir, exist_ok=True)
+	total = len(entries)
+	failures = []
+	for index, entry in enumerate(entries, 1):
+		path = os.path.join(args.out_dir, playlist_filename(index, total, entry.get("title")))
+		label = f"[{index}/{total}] {entry.get('title') or entry['url']}"
+		if os.path.exists(path):
+			print(f"{label}: skip (exists)", file=sys.stderr)
+			continue
+		print(f"{label}: transcribing", file=sys.stderr)
+		try:
+			_write_text_atomic(path, transcribe(entry["url"]))
+		except KeyboardInterrupt:
+			raise
+		except Exception as e:
+			failures.append((index, entry["url"], e))
+			print(f"{label}: FAILED: {e}", file=sys.stderr)
+			continue
+		print(path)
+	done = total - len(failures)
+	print(f"Playlist: {done}/{total} written or already present, {len(failures)} failed", file=sys.stderr)
+	for index, url, e in failures:
+		print(f"  #{index} {url}: {e}", file=sys.stderr)
+	return 1 if failures else 0
 
 
 def _action_field(action, name, default=None):
@@ -161,6 +232,13 @@ def build_parser():
 	p_speakers = sub.add_parser("speakers", help="Diarize a video and label speakers")
 	p_speakers.add_argument("url", help="Video URL")
 
+	p_playlist = sub.add_parser(
+		"playlist", help="Transcribe every video in a playlist into numbered per-title files")
+	p_playlist.add_argument("url", help="Playlist URL")
+	p_playlist.add_argument("--out-dir", "-o", default=".", help="Output directory (default: .)")
+	p_playlist.add_argument("--no-speakers", action="store_true",
+		help="Plain transcripts instead of diarized speaker-labelled ones")
+
 	sub.add_parser("actions", help="List configured LLM actions")
 	p_action = sub.add_parser("action", help="Run a configured LLM action")
 	p_action.add_argument("url", help="Video URL")
@@ -198,6 +276,7 @@ def main(argv=None):
 		"download": cmd_download,
 		"transcribe": cmd_transcribe,
 		"speakers": cmd_speakers,
+		"playlist": cmd_playlist,
 		"actions": cmd_actions,
 		"action": cmd_action,
 		"summarize": cmd_summarize,

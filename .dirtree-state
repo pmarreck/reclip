@@ -10,6 +10,7 @@ annotate=[
 	bin/reclip = Checkout-local CLI launcher using the reproducible Nix environment.
 	build = Top-level deterministic Nix package build wrapper.
 	cache.py = URL-keyed filesystem cache with media-type flags, metadata, pinning, LRU eviction, and text/media artifact storage.
+	cli.py = argparse CLI over app.py workflows; playlist batch (safe_filename/playlist_filename, resumable atomic per-video files)
 	config.py = Loads ReClip settings; Turbo Whisper is the default STT for reliable word-timestamped long-form transcription.
 	diarizer.py = ctypes binding to libspeakrs_ffi (RECLIP_SPEAKRS_LIB); ffmpeg f32le decode helper
 	llm_client.py = OpenAI-compatible STT/chat/TTS client with actionable backend config errors and oMLX stale-model recovery.

@@ -132,3 +132,139 @@ def test_action_rejects_malformed_parameter(monkeypatch, capsys):
 
 	assert cli.main(["action", "https://example.com/a", "custom", "--param", "style"]) == 2
 	assert "NAME=VALUE" in capsys.readouterr().err
+
+
+class TestSafeFilename:
+	"""Title -> filename classifier, checked over a corpus rather than one example."""
+	FORBIDDEN = set('/\\:*?"<>|') | {chr(c) for c in range(32)} | {"\x7f"}
+
+	CORPUS = [
+		("Plain Title", "Plain Title"),
+		("AC/DC: Live at River Plate", "AC-DC - Live at River Plate"),
+		('What is "truth"? <Part 1|2>', "What is 'truth' Part 1-2"),
+		("  padded   with\tspaces\n", "padded with spaces"),
+		("...hidden dotfile", "hidden dotfile"),
+		("trailing dots...", "trailing dots"),
+		("Ünïcödé — 日本語 🎵", "Ünïcödé — 日本語 🎵"),
+		("", "untitled"),
+		("///", "untitled"),
+		(None, "untitled"),
+	]
+
+	def test_corpus_maps_to_expected_names(self):
+		got = [(title, cli.safe_filename(title)) for title, _ in self.CORPUS]
+		assert got == self.CORPUS
+
+	def test_every_output_is_portable_bounded_and_nonempty(self):
+		titles = [t for t, _ in self.CORPUS] + ["x" * 400, "日" * 200, "a/" * 150 + "🎵" * 30]
+		for title in titles:
+			name = cli.safe_filename(title)
+			assert name, title
+			assert not (set(name) & self.FORBIDDEN), (title, name)
+			assert not name.startswith((".", " ")) and not name.endswith((".", " ")), name
+			assert len(name.encode("utf-8")) <= cli.MAX_TITLE_BYTES, (title, len(name.encode()))
+			name.encode("utf-8").decode("utf-8")  # never split a code point
+
+
+def test_playlist_filenames_are_zero_padded_in_playlist_order():
+	assert cli.playlist_filename(1, 9, "A") == "1 - A.txt"
+	assert cli.playlist_filename(7, 100, "B/C") == "007 - B-C.txt"
+	assert cli.playlist_filename(100, 100, "") == "100 - untitled.txt"
+
+
+class FakePlaylistWorkflows(FakeWorkflows):
+	def __init__(self, entries, failing=()):
+		super().__init__()
+		self.entries = entries
+		self.failing = set(failing)
+
+	def playlist_entries(self, url):
+		self.calls.append(("playlist", url))
+		return self.entries
+
+	def diarize_url(self, url):
+		self.calls.append(("speakers", url))
+		if url in self.failing:
+			raise RuntimeError(f"boom for {url}")
+		return f"diarized {url}"
+
+	def transcribe_url(self, url):
+		self.calls.append(("transcribe", url))
+		return f"plain {url}"
+
+
+PLAYLIST = "https://youtube.com/playlist?list=PLx"
+ENTRIES = [
+	{"url": "https://y/1", "title": "First: intro"},
+	{"url": "https://y/2", "title": "Second"},
+	{"url": "https://y/3", "title": "Third"},
+]
+
+
+def test_playlist_writes_one_diarized_file_per_video_sequentially(monkeypatch, tmp_path, capsys):
+	workflows = FakePlaylistWorkflows(ENTRIES)
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 0
+
+	assert workflows.calls == [("playlist", PLAYLIST)] + [("speakers", e["url"]) for e in ENTRIES]
+	assert sorted(p.name for p in tmp_path.iterdir()) == [
+		"1 - First - intro.txt", "2 - Second.txt", "3 - Third.txt",
+	]
+	assert (tmp_path / "2 - Second.txt").read_text() == "diarized https://y/2\n"
+	captured = capsys.readouterr()
+	assert captured.out.splitlines() == [str(tmp_path / n) for n in (
+		"1 - First - intro.txt", "2 - Second.txt", "3 - Third.txt")]
+	assert "[3/3]" in captured.err
+
+
+def test_playlist_resumes_by_skipping_existing_files(monkeypatch, tmp_path, capsys):
+	(tmp_path / "2 - Second.txt").write_text("already done\n")
+	workflows = FakePlaylistWorkflows(ENTRIES)
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 0
+
+	assert ("speakers", "https://y/2") not in workflows.calls
+	assert (tmp_path / "2 - Second.txt").read_text() == "already done\n"
+	assert "skip" in capsys.readouterr().err.lower()
+
+
+def test_playlist_continues_past_failures_and_reports_them(monkeypatch, tmp_path, capsys):
+	workflows = FakePlaylistWorkflows(ENTRIES, failing={"https://y/2"})
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 1
+
+	assert sorted(p.name for p in tmp_path.iterdir()) == ["1 - First - intro.txt", "3 - Third.txt"]
+	err = capsys.readouterr().err
+	assert "boom for https://y/2" in err
+	assert "1 failed" in err
+
+
+def test_playlist_no_speakers_uses_plain_transcripts(monkeypatch, tmp_path, capsys):
+	workflows = FakePlaylistWorkflows(ENTRIES[:1])
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path), "--no-speakers"]) == 0
+
+	assert ("transcribe", "https://y/1") in workflows.calls
+	assert (tmp_path / "1 - First - intro.txt").read_text() == "plain https://y/1\n"
+	capsys.readouterr()
+
+
+def test_playlist_creates_missing_out_dir_with_spaces(monkeypatch, tmp_path, capsys):
+	out = tmp_path / "my transcripts" / "nested"
+	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(ENTRIES[:1]))
+
+	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(out)]) == 0
+
+	assert (out / "1 - First - intro.txt").is_file()
+	capsys.readouterr()
+
+
+def test_playlist_with_no_entries_is_an_error(monkeypatch, tmp_path, capsys):
+	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows([]))
+
+	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 1
+	assert "no videos" in capsys.readouterr().err.lower()

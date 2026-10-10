@@ -2268,3 +2268,41 @@ class TestDiarizeRetranscribes:
         out = app._diarize_sync(self.URL)
         assert len(stt_calls) == 1, "must re-run STT to obtain segments"
         assert "fresh text" in out
+
+
+class TestPlaylistEntriesAdapter:
+    """playlist_entries is the shared yt-dlp flat-playlist adapter for the route and CLI."""
+
+    def _fake_run(self, monkeypatch, returncode, stdout, stderr=""):
+        calls = []
+
+        def mock_run(cmd, *args, **kwargs):
+            calls.append(cmd)
+
+            class FakeResult:
+                pass
+            r = FakeResult()
+            r.returncode, r.stdout, r.stderr = returncode, stdout, stderr
+            return r
+
+        monkeypatch.setattr(subprocess, "run", mock_run)
+        return calls
+
+    def test_returns_entries_in_order_and_drops_urlless_and_garbage_lines(self, monkeypatch):
+        import app
+        calls = self._fake_run(monkeypatch, 0,
+            '{"title": "A", "url": "https://y/a", "duration": 5}\n'
+            'not json\n'
+            '{"title": "No url"}\n'
+            '{"title": "B", "webpage_url": "https://y/b"}\n')
+
+        entries = app.playlist_entries("https://y/list")
+
+        assert [(e["title"], e["url"]) for e in entries] == [("A", "https://y/a"), ("B", "https://y/b")]
+        assert calls[0][:3] == ["yt-dlp", "-j", "--flat-playlist"]
+
+    def test_raises_last_stderr_line_on_failure(self, monkeypatch):
+        import app
+        self._fake_run(monkeypatch, 1, "", "warning\nERROR: not a playlist\n")
+        with pytest.raises(RuntimeError, match="ERROR: not a playlist"):
+            app.playlist_entries("https://y/x")
