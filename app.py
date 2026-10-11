@@ -13,6 +13,7 @@ from flask import Flask, request, jsonify, send_file, render_template, Response
 
 from config import load_config
 from cache import Cache, cache_key
+import transcript_profile
 import hashlib
 import zipfile
 import mimetypes
@@ -2012,6 +2013,49 @@ def diarize_url(url):
     if cached is not None:
         return cached
     return _diarize_sync(url)
+
+
+def _video_description(url):
+    """The video's description (often the only correct spelling of a guest's
+    name), fetched once and kept in the metadata cache; '' if unavailable."""
+    meta = cache.read_meta(url)
+    if "description" in meta:
+        return meta["description"]
+    try:
+        result = subprocess.run(["yt-dlp", "--no-playlist", "-j", url],
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode != 0:
+            return ""
+        description = json.loads(result.stdout.strip().splitlines()[0]).get("description") or ""
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return ""
+    cache._write_meta(url, dict(meta, description=description))
+    return description
+
+
+def profile_url(url, text):
+    """Catalogue one transcript for the Markdown corpus (experiencers, Greyson
+    NDE features, tags, topics, summary) with the summarize chat model; the
+    parsed profile is cached as profile.json. Raises ValueError on a reply
+    without usable JSON, leaving nothing cached so a rerun retries."""
+    cached = cache.read_text(url, "profile.json")
+    if cached is not None:
+        return json.loads(cached)
+    meta = dict(_fetch_and_cache_metadata(url), description=_video_description(url))
+    system_prompt, user_content = transcript_profile.build_profile_prompt(text, meta)
+    t0 = time.time()
+    reply = chat_completion(
+        url=cfg["summarize_url"],
+        model=cfg["summarize_model"],
+        api_key=cfg["summarize_api_key"],
+        system_prompt=system_prompt,
+        user_content=user_content,
+        api_key_hint="RECLIP_SUMMARIZE_API_KEY or RECLIP_API_KEY",
+    )
+    profile = transcript_profile.parse_profile_response(reply)
+    cache.write_text(url, "profile.json", json.dumps(profile, ensure_ascii=False))
+    _log("profile", "done in %.1fs: %s", time.time() - t0, profile["experiencers"] or "(no experiencer)")
+    return profile
 
 
 def list_actions():

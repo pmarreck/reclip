@@ -2562,3 +2562,54 @@ class TestYoutubeStubFallback:
         with pytest.raises(RuntimeError, match="no readable audio stream"):
             app._ensure_audio(self.URL)
         assert len(downloads) == 1
+
+
+class TestTranscriptProfile:
+    """profile_url: one LLM call per video that catalogues the account
+    (experiencers, Greyson features, tags) for the Markdown corpus."""
+
+    REPLY = '{"experiencers": ["Bri Lafferty"], "kind": "interview", "greyson": ["out-of-body"]}'
+
+    def test_profile_sends_description_parses_and_caches(self, tmp_cache, monkeypatch):
+        import app
+        url = "https://example.com/profile"
+        monkeypatch.setattr(app, "_video_description", lambda u: "Guest: Bri Lafferty")
+        monkeypatch.setattr(app, "_fetch_and_cache_metadata", lambda u: {"title": "T", "uploader": "IANDS"})
+        sent = []
+        monkeypatch.setattr(app, "chat_completion", lambda **kw: sent.append(kw) or self.REPLY)
+
+        first = app.profile_url(url, "Betty: hi")
+        second = app.profile_url(url, "Betty: hi")
+
+        assert first["experiencers"] == ["Bri Lafferty"] and first["greyson"] == ["out-of-body"]
+        assert second == first
+        assert len(sent) == 1
+        assert "description: Guest: Bri Lafferty" in sent[0]["user_content"]
+        assert "uploader: IANDS" in sent[0]["user_content"]
+
+    def test_unparseable_reply_raises_and_is_not_cached(self, tmp_cache, monkeypatch):
+        import app
+        url = "https://example.com/profile-bad"
+        monkeypatch.setattr(app, "_video_description", lambda u: "")
+        monkeypatch.setattr(app, "_fetch_and_cache_metadata", lambda u: {})
+        monkeypatch.setattr(app, "chat_completion", lambda **kw: "no json here")
+
+        with pytest.raises(ValueError):
+            app.profile_url(url, "text")
+        assert app.cache.read_text(url, "profile.json") is None
+
+    def test_description_is_fetched_once_and_cached_in_metadata(self, tmp_cache, monkeypatch):
+        import app
+        url = "https://example.com/describe"
+        app.cache._write_meta(url, {"title": "T", "url": url})
+        runs = []
+
+        def fake_run(cmd, **kw):
+            runs.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"description": "About Bri"}), stderr="")
+        monkeypatch.setattr(app.subprocess, "run", fake_run)
+
+        assert app._video_description(url) == "About Bri"
+        assert app._video_description(url) == "About Bri"
+        assert len(runs) == 1
+        assert app.cache.read_meta(url)["title"] == "T"

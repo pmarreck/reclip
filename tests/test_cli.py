@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import cli
+import transcript_profile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -175,11 +176,20 @@ def test_playlist_filenames_are_zero_padded_in_playlist_order():
 
 
 class FakePlaylistWorkflows(FakeWorkflows):
-	def __init__(self, entries, failing=()):
+	def __init__(self, entries, failing=(), profiles=None):
 		super().__init__()
 		self.entries = entries
 		# url -> error message; a plain set of urls gets a generic message
 		self.failing = failing if isinstance(failing, dict) else {u: f"boom for {u}" for u in failing}
+		# url -> profile dict, or an Exception to raise; default: no experiencers
+		self.profiles = profiles or {}
+
+	def profile_url(self, url, text):
+		self.calls.append(("profile", url))
+		profile = self.profiles.get(url, {})
+		if isinstance(profile, Exception):
+			raise profile
+		return dict(transcript_profile.parse_profile_response("{}"), **profile)
 
 	def playlist_entries(self, url):
 		self.calls.append(("playlist", url))
@@ -218,26 +228,26 @@ def test_playlist_writes_one_diarized_file_per_video_sequentially(monkeypatch, t
 
 	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 0
 
-	assert workflows.calls == [("playlist", PLAYLIST)] + [("speakers", e["url"]) for e in ENTRIES]
-	assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".txt") == [
-		"1 - First - intro.txt", "2 - Second.txt", "3 - Third.txt",
+	assert workflows.calls == [("playlist", PLAYLIST)] + [c for e in ENTRIES for c in (("speakers", e["url"]), ("profile", e["url"]))]
+	assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".md") == [
+		"1 - First - intro.md", "2 - Second.md", "3 - Third.md",
 	]
-	assert (tmp_path / "2 - Second.txt").read_text() == "diarized https://y/2\n"
+	assert "diarized https://y/2" in (tmp_path / "2 - Second.md").read_text()
 	captured = capsys.readouterr()
 	assert captured.out.splitlines() == [str(tmp_path / n) for n in (
-		"1 - First - intro.txt", "2 - Second.txt", "3 - Third.txt")]
+		"1 - First - intro.md", "2 - Second.md", "3 - Third.md")]
 	assert "[3/3]" in captured.err
 
 
 def test_playlist_resumes_by_skipping_existing_files(monkeypatch, tmp_path, capsys):
-	(tmp_path / "2 - Second.txt").write_text("already done\n")
+	(tmp_path / "2 - Second.md").write_text("already done\n")
 	workflows = FakePlaylistWorkflows(ENTRIES)
 	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
 
 	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 0
 
 	assert ("speakers", "https://y/2") not in workflows.calls
-	assert (tmp_path / "2 - Second.txt").read_text() == "already done\n"
+	assert (tmp_path / "2 - Second.md").read_text() == "already done\n"
 	assert "skip" in capsys.readouterr().err.lower()
 
 
@@ -247,7 +257,7 @@ def test_playlist_continues_past_failures_and_reports_them(monkeypatch, tmp_path
 
 	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path)]) == 1
 
-	assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".txt") == ["1 - First - intro.txt", "3 - Third.txt"]
+	assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".md") == ["1 - First - intro.md", "3 - Third.md"]
 	err = capsys.readouterr().err
 	assert "boom for https://y/2" in err
 	assert "1 failed" in err
@@ -260,7 +270,7 @@ def test_playlist_no_speakers_uses_plain_transcripts(monkeypatch, tmp_path, caps
 	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(tmp_path), "--no-speakers"]) == 0
 
 	assert ("transcribe", "https://y/1") in workflows.calls
-	assert (tmp_path / "1 - First - intro.txt").read_text() == "plain https://y/1\n"
+	assert "plain https://y/1" in (tmp_path / "1 - First - intro.md").read_text()
 	capsys.readouterr()
 
 
@@ -270,7 +280,7 @@ def test_playlist_creates_missing_out_dir_with_spaces(monkeypatch, tmp_path, cap
 
 	assert cli.main(["playlist", PLAYLIST, "--out-dir", str(out)]) == 0
 
-	assert (out / "1 - First - intro.txt").is_file()
+	assert (out / "1 - First - intro.md").is_file()
 	capsys.readouterr()
 
 
@@ -296,27 +306,27 @@ def test_playlist_resume_survives_reorder_insertion_and_retitle(monkeypatch, tmp
 
 	assert [c for c in workflows.calls if c[0] == "speakers"] == [("speakers", "https://y/new")]
 	files = sorted(p.name for p in tmp_path.iterdir() if not p.name.startswith("."))
-	assert files == sorted(first_files + ["1 - Brand new.txt"])
+	assert files == sorted(first_files + ["1 - Brand new.md"])
 	capsys.readouterr()
 
 
 def test_playlist_redoes_a_manifest_entry_whose_file_was_deleted(monkeypatch, tmp_path, capsys):
 	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(ENTRIES[:1]))
 	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
-	(tmp_path / "1 - First - intro.txt").unlink()
+	(tmp_path / "1 - First - intro.md").unlink()
 
 	workflows = FakePlaylistWorkflows(ENTRIES[:1])
 	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
 	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
 
 	assert ("speakers", "https://y/1") in workflows.calls
-	assert (tmp_path / "1 - First - intro.txt").is_file()
+	assert (tmp_path / "1 - First - intro.md").is_file()
 	capsys.readouterr()
 
 
 def test_playlist_corrupt_manifest_warns_and_falls_back_to_filenames(monkeypatch, tmp_path, capsys):
 	(tmp_path / ".reclip-playlist.json").write_text("{not json")
-	(tmp_path / "1 - First - intro.txt").write_text("done\n")
+	(tmp_path / "1 - First - intro.md").write_text("done\n")
 	workflows = FakePlaylistWorkflows(ENTRIES[:1])
 	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
 
@@ -333,7 +343,7 @@ def test_playlist_failure_leaves_no_partial_or_manifest_entry(monkeypatch, tmp_p
 
 	import json
 	manifest = json.loads((tmp_path / ".reclip-playlist.json").read_text())
-	assert manifest == {"https://y/1": "1 - First - intro.txt"}
+	assert manifest == {"https://y/1": "1 - First - intro.md"}
 	assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".partial")] == []
 	capsys.readouterr()
 
@@ -366,7 +376,7 @@ def test_playlist_failure_classifier_over_corpus():
 
 
 def test_playlist_sleeps_between_attempted_videos_but_not_skips(monkeypatch, tmp_path, capsys, recorded_sleeps):
-	(tmp_path / "2 - Second.txt").write_text("done\n")
+	(tmp_path / "2 - Second.md").write_text("done\n")
 	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(ENTRIES))
 
 	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path), "--delay", "7"]) == 0
@@ -434,7 +444,7 @@ def test_playlist_records_unavailable_videos_and_skips_them_on_rerun(monkeypatch
 
 def test_playlist_stop_summary_counts_reached_done_files_only(monkeypatch, tmp_path, capsys):
 	entries = [{"url": f"https://y/{i}", "title": f"V{i}"} for i in range(1, 6)]
-	(tmp_path / "5 - V5.txt").write_text("done\n")
+	(tmp_path / "5 - V5.md").write_text("done\n")
 	failing = {f"https://y/{i}": BOT_CHECK for i in (1, 2, 3)}
 	monkeypatch.setattr(cli, "_workflows", lambda: FakePlaylistWorkflows(entries, failing=failing))
 
@@ -464,6 +474,102 @@ def test_playlist_flushes_each_written_path(monkeypatch, tmp_path):
 	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
 
 	assert 1 in out.lines_at_flush and 2 in out.lines_at_flush
+
+
+@pytest.fixture(autouse=True)
+def trashed(monkeypatch):
+	"""Replaced playlist files go to the Trash; record instead of moving."""
+	moved = []
+
+	def fake_trash(path):
+		moved.append(os.path.basename(path))
+		os.remove(path)
+	monkeypatch.setattr(cli, "_trash", fake_trash, raising=False)
+	return moved
+
+
+HEADERED = (
+	"=== Video Metadata ===\nTitle: Second\nChannel: C\nUpload Date: 20240221\n"
+	"Duration: 1:00\nURL: https://y/2\n=== Transcript ===\n\nBri Lafferty: I died.\n"
+)
+
+
+def test_playlist_writes_markdown_with_profile_and_experiencer_filename(monkeypatch, tmp_path, capsys):
+	import json
+	workflows = FakePlaylistWorkflows(ENTRIES[1:2], profiles={"https://y/2": {
+		"experiencers": ["Bri Lafferty"], "greyson": ["out-of-body"], "kind": "interview"}})
+	workflows.diarize_url = lambda url: HEADERED
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	name = "1 - Second [Bri Lafferty].md"
+	md = (tmp_path / name).read_text()
+	meta = transcript_profile.parse_frontmatter(md)
+	assert meta["experiencers"] == ["Bri Lafferty"]
+	assert meta["greyson"] == ["out-of-body"]
+	assert meta["url"] == "https://y/2" and meta["upload_date"] == "2024-02-21"
+	assert meta["playlist_position"] == 1
+	assert "**Bri Lafferty:** I died." in md
+	assert json.loads((tmp_path / ".reclip-playlist.json").read_text()) == {"https://y/2": name}
+	capsys.readouterr()
+
+
+def test_playlist_profile_failure_still_writes_and_is_retried_next_run(monkeypatch, tmp_path, capsys):
+	workflows = FakePlaylistWorkflows(ENTRIES[:1], profiles={"https://y/1": RuntimeError("llm down")})
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+	meta = transcript_profile.parse_frontmatter((tmp_path / "1 - First - intro.md").read_text())
+	assert meta["profile_error"] == "llm down"
+	assert "llm down" in capsys.readouterr().err
+
+	rerun = FakePlaylistWorkflows(ENTRIES[:1], profiles={"https://y/1": {"experiencers": ["Ann"]}})
+	monkeypatch.setattr(cli, "_workflows", lambda: rerun)
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	assert ("profile", "https://y/1") in rerun.calls
+	assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".md") == ["1 - First - intro [Ann].md"]
+	assert "profile_error" not in transcript_profile.parse_frontmatter(
+		(tmp_path / "1 - First - intro [Ann].md").read_text())
+	capsys.readouterr()
+
+
+def test_playlist_upgrades_legacy_txt_transcripts_without_redownloading(monkeypatch, tmp_path, capsys, trashed, recorded_sleeps):
+	import json
+	(tmp_path / ".reclip-playlist.json").write_text(json.dumps({"https://y/2": "02 - Old title.txt"}))
+	(tmp_path / "02 - Old title.txt").write_text(HEADERED)
+	(tmp_path / "2 - Third.txt").write_text("legacy without manifest\n")
+	workflows = FakePlaylistWorkflows(ENTRIES[1:], profiles={"https://y/2": {"experiencers": ["Bri Lafferty"]}})
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	assert [c for c in workflows.calls if c[0] == "speakers"] == []
+	assert recorded_sleeps == []
+	assert sorted(trashed) == ["02 - Old title.txt", "2 - Third.txt"]
+	assert "**Bri Lafferty:** I died." in (tmp_path / "1 - Second [Bri Lafferty].md").read_text()
+	assert "legacy without manifest" in (tmp_path / "2 - Third.md").read_text()
+	assert json.loads((tmp_path / ".reclip-playlist.json").read_text()) == {
+		"https://y/2": "1 - Second [Bri Lafferty].md", "https://y/3": "2 - Third.md"}
+	capsys.readouterr()
+
+
+def test_playlist_links_retellings_across_the_folder(monkeypatch, tmp_path, capsys):
+	other = transcript_profile.render_markdown(
+		{"title": "Elsewhere"}, dict(transcript_profile.parse_profile_response("{}"), experiencers=["Dr. Jeff Olsen"]), "x")
+	(tmp_path / "039 - Elsewhere [Jeff Olsen].md").write_text(other)
+	workflows = FakePlaylistWorkflows(ENTRIES[:2], profiles={
+		"https://y/1": {"experiencers": ["Jeff Olsen"]}, "https://y/2": {"experiencers": ["Ann"]}})
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	read = lambda n: transcript_profile.parse_frontmatter((tmp_path / n).read_text())["retellings"]
+	assert read("1 - First - intro [Jeff Olsen].md") == ["039 - Elsewhere [Jeff Olsen].md"]
+	assert read("039 - Elsewhere [Jeff Olsen].md") == ["1 - First - intro [Jeff Olsen].md"]
+	assert read("2 - Second [Ann].md") == []
+	capsys.readouterr()
 
 
 class FakeSnapshot:

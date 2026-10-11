@@ -12,6 +12,14 @@ maintained_by: agent
       (filenames, playlist resume, playlist snapshot diff) separated from I/O
       so they port cleanly.
 
+## Next: Queryable transcript corpus (Peter, 2026-10-11)
+Goal: ~/Code/nde-transcriptions becomes a repository of accounts he can
+compile metadata about or query with AI.
+- [ ] Experiencer name(s) in brackets before the extension (Peter's ask).
+- [ ] Markdown output with YAML frontmatter (experiencer, tags, topics, ...).
+- [ ] Rename existing .txt files and update `.reclip-playlist.json` to match,
+      so resume does not redo them.
+
 ## Active: Weekly playlist snapshot + "Gone Missing" report (2026-10-10)
 - [x] Move `safe_filename` to `filenames.py` (refactor under existing tests). 2026-10-10 10:14 EDT.
 - [x] Pure core `playlist_archive.py`: placeholder classifier, known-title

@@ -29,4 +29,5 @@ annotate=[
 	tests/test_llm_client.py = STT/chat/TTS request and actionable backend failure contracts, including oMLX recovery and service PATH errors.
 	tests/test_paragraphize.py = Pure regression contracts for lossless raw-transcript paragraphization.
 	tests/test_ui_template.py = Regression contracts for Copy control markup and Firefox-compatible clipboard fallback in the UI template.
+	transcript_profile.py = Pure core of the queryable transcript corpus: LLM profile prompt/parse (Greyson NDE Scale vocabulary), Markdown+frontmatter render/parse, experiencer filenames, retelling links
 ]

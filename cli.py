@@ -41,6 +41,7 @@ def _parse_params(raw_params):
 
 # Room for "NNN - " and ".txt" under the common 255-byte filename limit.
 from filenames import MAX_TITLE_BYTES, safe_filename  # noqa: F401  (re-exported)
+import transcript_profile
 
 
 def playlist_filename(index, total, title):
@@ -103,14 +104,69 @@ def _load_manifest(path):
 		return {}
 
 
-def _done_path(out_dir, manifest, url, default_name):
+def _done_path(out_dir, manifest, url, *default_names):
 	"""Where this video's finished transcript already lives, or None. Keyed on
-	URL first so playlist reorders/inserts/retitles don't cause redo or dupes."""
+	URL first so playlist reorders/inserts/retitles don't cause redo or dupes;
+	then the default names, current format first and legacy .txt after."""
 	recorded = manifest.get(url)
 	if isinstance(recorded, str) and recorded and os.path.exists(os.path.join(out_dir, recorded)):
 		return os.path.join(out_dir, recorded)
-	default_path = os.path.join(out_dir, default_name)
-	return default_path if os.path.exists(default_path) else None
+	for name in default_names:
+		path = os.path.join(out_dir, name)
+		if os.path.exists(path):
+			return path
+	return None
+
+
+def _trash(path):
+	import playlist_snapshot
+	playlist_snapshot.trash_path(path)
+
+
+def _needs_profile(path):
+	"""Legacy .txt transcripts and Markdown whose LLM profile failed get
+	(re)profiled; finished Markdown is left alone."""
+	if not path.endswith(".md"):
+		return True
+	with open(path, encoding="utf-8") as fh:
+		return "profile_error" in transcript_profile.parse_frontmatter(fh.read())
+
+
+def _corpus_document(workflows, url, text, index, total, title, log):
+	"""(filename, Markdown) for one transcript: frontmatter from the LLM
+	profile, or header-only frontmatter plus profile_error when it fails."""
+	header, body = transcript_profile.split_transcript(text)
+	header.setdefault("title", title or url)
+	header.setdefault("url", url)
+	error = None
+	try:
+		profile = workflows.profile_url(url, text)
+	except Exception as e:
+		profile, error = transcript_profile.parse_profile_response("{}"), str(e)
+		log(f"profile failed (kept transcript; rerun to retry): {error}")
+	md = transcript_profile.render_markdown(header, profile, body, position=index)
+	if error:
+		md = transcript_profile.with_frontmatter(md, {"profile_error": error})
+	return transcript_profile.corpus_filename(index, total, title or url, profile["experiencers"]), md
+
+
+def _link_corpus_retellings(out_dir):
+	"""Rewrite each Markdown transcript's 'retellings' to the other files in
+	the folder that share an experiencer."""
+	docs = {}
+	for name in sorted(os.listdir(out_dir)):
+		if name.endswith(".md") and not name.startswith("."):
+			with open(os.path.join(out_dir, name), encoding="utf-8") as fh:
+				docs[name] = fh.read()
+	people = {}
+	for name, md in docs.items():
+		meta = transcript_profile.parse_frontmatter(md)
+		if "experiencers" in meta:
+			people[name] = meta["experiencers"]
+	for name, others in transcript_profile.link_retellings(people).items():
+		if transcript_profile.parse_frontmatter(docs[name]).get("retellings") != others:
+			_write_text_atomic(os.path.join(out_dir, name),
+				transcript_profile.with_frontmatter(docs[name], {"retellings": others}))
 
 
 def cmd_info(args):
@@ -179,24 +235,34 @@ def cmd_playlist(args):
 			print(f"{label}: skip (unavailable: {recorded['unavailable']})", file=sys.stderr)
 			unavailable.append((index, url, recorded["unavailable"]))
 			continue
-		done = _done_path(args.out_dir, manifest, url, name)
-		if done:
+		done = _done_path(args.out_dir, manifest, url,
+			transcript_profile.corpus_filename(index, total, entry.get("title") or url, []), name)
+		if done and not _needs_profile(done):
 			print(f"{label}: skip (done: {os.path.basename(done)})", file=sys.stderr)
 			if manifest.get(url) != os.path.basename(done):
 				manifest[url] = os.path.basename(done)
 				save_manifest()
 			continue
-		if attempted and args.delay > 0:
-			_sleep(args.delay)
-		attempted = True
-		print(f"{label}: transcribing", file=sys.stderr)
-		path = os.path.join(args.out_dir, name)
+		log = lambda msg: print(f"{label}: {msg}", file=sys.stderr, flush=True)
 		try:
-			_write_text_atomic(path, transcribe(url))
+			if done:
+				log(f"profiling {os.path.basename(done)}")
+				if done.endswith(".md"):
+					text = transcribe(url)
+				else:
+					with open(done, encoding="utf-8") as fh:
+						text = fh.read()
+			else:
+				if attempted and args.delay > 0:
+					_sleep(args.delay)
+				attempted = True
+				log("transcribing")
+				text = transcribe(url)
+			name_md, md = _corpus_document(workflows, url, text, index, total, entry.get("title"), log)
 		except KeyboardInterrupt:
 			raise
 		except Exception as e:
-			print(f"{label}: FAILED: {e}", file=sys.stderr)
+			log(f"FAILED: {e}")
 			kind = classify_playlist_failure(str(e))
 			if kind == "unavailable":
 				unavailable.append((index, url, str(e)))
@@ -210,9 +276,14 @@ def cmd_playlist(args):
 				break
 			continue
 		bot_streak = 0
-		manifest[url] = name
+		path = os.path.join(args.out_dir, name_md)
+		_write_text_atomic(path, md)
+		manifest[url] = name_md
 		save_manifest()
+		if done and os.path.abspath(done) != os.path.abspath(path):
+			_trash(done)
 		print(path, flush=True)
+	_link_corpus_retellings(args.out_dir)
 	not_reached = total - stopped_at if stopped_at else 0
 	done_count = total - len(failures) - len(unavailable) - not_reached
 	print(
