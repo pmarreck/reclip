@@ -30,9 +30,14 @@ compile metadata about or query with AI.
       relinked. Backup: .backup-after-markdown-2026-10-11.tar.gz. 21:30 EDT.
       Note: #18 and #115 share a title but are different people (Jacob King,
       Salvador Mello).
-- [ ] Durable fix for spelling variants: an alias file in the corpus folder
-      (e.g. `.experiencers.json`) applied by `link_retellings` and the
-      filename bracket, so future runs don't reintroduce them.
+- [x] Durable fix for spelling variants: hand-kept `.experiencers.json` in the
+      playlist folder, applied to new files and to existing frontmatter on
+      every relink (existing filenames are not renamed). 99a2f83, 23:42 EDT.
+- [x] New #136 (Olivia Imsirovic) transcribed; NDE_Accounts.md rebuilt (124
+      accounts) and resent to thelio-nixos, sha256 matches. 23:48 EDT.
+- [ ] Optional: variant spellings remain inside transcript bodies, speaker
+      labels and summaries (e.g. "Elizabeth Crone" in #87/#98/#114 text,
+      "William Tortorella:" labels in #17). Frontmatter is clean.
 - [x] Profile concurrency measured with a reverse-order prewarmer: ~3.7 s/KB
       with two at once vs 3.3-4.7 s/KB alone, so roughly break-even (long
       prompts, short replies). No `--jobs` option built. 19:30 EDT.
