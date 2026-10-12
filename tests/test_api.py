@@ -5,6 +5,8 @@ import pytest
 import responses
 import subprocess
 
+import actions
+
 
 @pytest.fixture(autouse=True)
 def _stub_audio_checks(request, monkeypatch):
@@ -2613,3 +2615,175 @@ class TestTranscriptProfile:
         assert app._video_description(url) == "About Bri"
         assert len(runs) == 1
         assert app.cache.read_meta(url)["title"] == "T"
+
+
+class TestEditablePrompts:
+    """Per-video prompt edits: GET /api/prompt shows the effective {system,
+    user} template with token legend; a run may carry an edited template,
+    which is kept in the video's cache meta (never as a new default) and
+    reused until reset. Cached outputs count only if made by the current
+    template."""
+
+    URL = "https://example.com/editable-prompt"
+    CUSTOM = {"system": "Be brief.{speaker_note}", "user": "TEXT: {input}"}
+
+    def _seed(self, app):
+        app.cache.write_text(self.URL, "transcript.txt", "the transcript",
+                             meta={"url": self.URL, "title": "T"})
+
+    def _chat(self, app, monkeypatch, reply="OUT"):
+        calls = []
+
+        def fake_chat(**kw):
+            calls.append(kw)
+            return reply
+        monkeypatch.setattr(app, "chat_completion", fake_chat)
+        return calls
+
+    def _run(self, client, body, action="summarize"):
+        resp = client.post(f"/api/action/{action}", json=dict(body, url=self.URL))
+        data = resp.get_json()
+        if resp.status_code != 200 or "job_id" not in data:
+            return resp.status_code, data
+        for _ in range(100):
+            status = client.get(f"/api/status/{data['job_id']}").get_json()
+            if status["status"] != "processing":
+                return 200, dict(status, ran=True)
+            time.sleep(0.02)
+        return 200, status
+
+    def _get(self, client, key):
+        return client.get("/api/prompt", query_string={"url": self.URL, "key": key}).get_json()
+
+    def test_get_returns_default_template_and_legend(self, client, tmp_cache):
+        import app
+        data = self._get(client, "translate")
+        assert data["overridden"] is False
+        assert data["template"] == {"system": app.actions_registry.get("translate").system_prompt
+                                    + "{speaker_note}", "user": "{input}"}
+        assert data["template"] == data["default"]
+        assert [t["name"] for t in data["tokens"]] == ["input", "speaker_note", "language"]
+
+    def test_unknown_key_is_404(self, client, tmp_cache):
+        resp = client.get("/api/prompt", query_string={"url": self.URL, "key": "nope"})
+        assert resp.status_code == 404
+
+    def test_edited_prompt_runs_is_kept_for_the_video_and_not_as_default(self, client, tmp_cache, monkeypatch):
+        import app
+        self._seed(app)
+        calls = self._chat(app, monkeypatch)
+
+        status, data = self._run(client, {"prompt": self.CUSTOM})
+
+        assert data["status"] == "done", data
+        assert calls[0]["system_prompt"] == "Be brief."
+        assert calls[0]["user_content"] == "TEXT: the transcript"
+        assert self._get(client, "summarize")["template"] == self.CUSTOM
+        assert self._get(client, "summarize")["overridden"] is True
+        assert app.actions_registry.get("summarize").system_prompt == actions.DEFAULT_SUMMARIZE_PROMPT
+        other = client.get("/api/prompt", query_string={"url": "https://example.com/other", "key": "summarize"})
+        assert other.get_json()["overridden"] is False
+
+    def test_edit_bypasses_stale_cache_then_one_click_reuses_it(self, client, tmp_cache, monkeypatch):
+        import app
+        self._seed(app)
+        app.cache.write_text(self.URL, "summary.txt", "DEFAULT SUMMARY")
+        calls = self._chat(app, monkeypatch, reply="CUSTOM SUMMARY")
+
+        _, data = self._run(client, {"prompt": self.CUSTOM})
+        assert data.get("ran") and data["text"] == "CUSTOM SUMMARY"
+
+        _, data = self._run(client, {})
+        assert data == {"cached": True, "text": "CUSTOM SUMMARY", "filename": "summary.txt"}
+        assert len(calls) == 1
+
+    def test_override_is_used_when_the_engine_runs_without_a_prompt(self, client, tmp_cache, monkeypatch):
+        import app
+        self._seed(app)
+        calls = self._chat(app, monkeypatch)
+        self._run(client, {"prompt": self.CUSTOM})
+
+        app._run_action_sync(self.URL, app.actions_registry.get("summarize"), {})
+        assert calls[-1]["system_prompt"] == "Be brief."
+
+    def test_reset_restores_default_and_invalidates_custom_output(self, client, tmp_cache, monkeypatch):
+        import app
+        self._seed(app)
+        calls = self._chat(app, monkeypatch)
+        self._run(client, {"prompt": self.CUSTOM})
+
+        resp = client.delete("/api/prompt", json={"url": self.URL, "key": "summarize"})
+        assert resp.status_code == 200
+        assert self._get(client, "summarize")["overridden"] is False
+
+        _, data = self._run(client, {})
+        assert data.get("ran")
+        assert calls[-1]["system_prompt"] == actions.DEFAULT_SUMMARIZE_PROMPT
+
+    def test_submitting_the_default_stores_no_override(self, client, tmp_cache, monkeypatch):
+        import app
+        self._seed(app)
+        self._chat(app, monkeypatch)
+        default = self._get(client, "summarize")["default"]
+
+        self._run(client, {"prompt": default})
+        assert self._get(client, "summarize")["overridden"] is False
+        assert "summarize" not in app.cache.read_meta(self.URL).get("prompt_overrides", {})
+
+    def test_unknown_tokens_are_rejected_before_running(self, client, tmp_cache, monkeypatch):
+        import app
+        self._seed(app)
+        calls = self._chat(app, monkeypatch)
+
+        status, data = self._run(client, {"prompt": {"system": "x {inptu}", "user": "{input} {langauge}"}})
+        assert status == 400
+        assert "{inptu}" in data["error"] and "{langauge}" in data["error"]
+        assert calls == []
+
+    def test_translate_param_token_fills_from_params(self, client, tmp_cache, monkeypatch):
+        import app
+        self._seed(app)
+        app.cache.write_text(self.URL, "summary.txt", "the summary")
+        calls = self._chat(app, monkeypatch)
+
+        self._run(client, {"params": {"language": "Spanish"},
+                           "prompt": {"system": "To {language}.", "user": "{input}"}}, action="translate")
+        assert calls[0]["system_prompt"] == "To Spanish."
+        assert calls[0]["user_content"] == "the summary"
+
+
+class TestEditableSpeakerPrompt:
+    """The diarize speaker-naming prompt is editable the same way."""
+
+    URL = TestDiarizeEndpoint.URL
+    TURNS = TestDiarizeEndpoint.TURNS
+    NAMING_RESPONSE = TestDiarizeEndpoint.NAMING_RESPONSE
+    SEGMENTS = TestDiarizeEndpoint.SEGMENTS
+    _seed = TestDiarizeEndpoint._seed
+    _poll = TestDiarizeEndpoint._poll
+
+    def test_get_speakers_template(self, client, tmp_cache):
+        import prompt_templates
+        data = client.get("/api/prompt", query_string={"url": self.URL, "key": "speakers"}).get_json()
+        assert data["template"] == prompt_templates.naming_template()
+        assert "transcript" in [t["name"] for t in data["tokens"]]
+
+    def test_edited_naming_prompt_reruns_and_is_kept(self, client, tmp_cache, monkeypatch):
+        import app
+        self._seed(app, monkeypatch)
+        app.cache.write_text(self.URL, "transcript_diarized.txt", "stale")
+        monkeypatch.setattr(app, "diarize_file", lambda path, **kw: self.TURNS)
+        calls = []
+        monkeypatch.setattr(app, "chat_completion",
+                            lambda **kw: calls.append(kw) or self.NAMING_RESPONSE)
+        prompt = {"system": "Name them. Show is {title}.", "user": "{transcript}"}
+
+        resp = client.post("/api/diarize", json={"url": self.URL, "prompt": prompt})
+        data = self._poll(client, resp.get_json()["job_id"])
+
+        assert data["status"] == "done", data.get("error")
+        assert calls[0]["system_prompt"] == "Name them. Show is Alice Show."
+        assert calls[0]["user_content"].startswith("Speaker 1:")
+        again = client.post("/api/diarize", json={"url": self.URL}).get_json()
+        assert again["cached"] is True and "Alice:" in again["text"]
+        assert app.diarize_url(self.URL) == again["text"]

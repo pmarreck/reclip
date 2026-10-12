@@ -14,6 +14,7 @@ from flask import Flask, request, jsonify, send_file, render_template, Response
 from config import load_config
 from cache import Cache, cache_key
 import transcript_profile
+import prompt_templates
 import hashlib
 import zipfile
 import mimetypes
@@ -25,7 +26,7 @@ from diarizer import diarize_file, DiarizerError, available as diarizer_availabl
 from actions import Actions as ActionsRegistry, Action, ActionParam, ActionError
 from speakers import (
     merge_speakers, format_diarized, speaker_label_map,
-    build_naming_prompt, parse_naming_response, apply_names,
+    parse_naming_response, apply_names,
 )
 from paragraphize import paragraphize_transcript
 
@@ -754,6 +755,80 @@ def _resolve_source_text(url, source, source_variant=RAW_SOURCE):
     return text
 
 
+PROMPT_OVERRIDES_META = "prompt_overrides"
+PROMPTS_USED_META = "prompts_used"
+
+
+def _default_prompt(key):
+    """(default {system, user} template, action or None) for a prompt key:
+    a registry action id or prompt_templates.SPEAKERS_KEY; (None, None) if
+    the key names nothing."""
+    if key == prompt_templates.SPEAKERS_KEY:
+        return prompt_templates.naming_template(), None
+    actions_registry.maybe_reload()
+    action = actions_registry.get(key)
+    if action is None:
+        return None, None
+    return prompt_templates.action_template(action), action
+
+
+def _effective_prompt(url, key, default):
+    """The video's edited template for this key, else the default."""
+    return cache.read_meta(url).get(PROMPT_OVERRIDES_META, {}).get(key) or default
+
+
+def _set_prompt_override(url, key, template, default):
+    """Keep an edited template as per-video metadata; submitting the default
+    clears the edit instead, so defaults are never copied per video."""
+    overrides = dict(cache.read_meta(url).get(PROMPT_OVERRIDES_META, {}))
+    if template == default:
+        overrides.pop(key, None)
+    else:
+        overrides[key] = template
+    cache._write_meta(url, {PROMPT_OVERRIDES_META: overrides})
+
+
+def _record_prompt_used(url, filename, template):
+    used = dict(cache.read_meta(url).get(PROMPTS_USED_META, {}))
+    used[filename] = template
+    cache._write_meta(url, {PROMPTS_USED_META: used})
+
+
+def _cached_for_prompt(url, filename, template, default):
+    """Cached output only if it was produced by this template; outputs from
+    before prompt tracking count as made by the default."""
+    text = cache.read_text(url, filename)
+    if text is None:
+        return None
+    made_with = cache.read_meta(url).get(PROMPTS_USED_META, {}).get(filename, default)
+    return text if made_with == template else None
+
+
+def _clean_prompt(raw, key, action):
+    """({system, user}, None) from a submitted template, or (None, error) when
+    it is malformed or uses tokens nothing will fill."""
+    if not isinstance(raw, dict) or not all(isinstance(raw.get(k), str) for k in ("system", "user")):
+        return None, "prompt must have string 'system' and 'user' fields"
+    template = {"system": raw["system"], "user": raw["user"]}
+    known = {name for name, _ in prompt_templates.token_legend(key, action)}
+    unknown = prompt_templates.unknown_tokens(template["system"] + "\n" + template["user"], known)
+    if unknown:
+        return None, "Unknown token(s): " + ", ".join("{" + t + "}" for t in unknown)
+    return template, None
+
+
+def _apply_submitted_prompt(url, key, data):
+    """Store a prompt submitted with a run request; returns an error string."""
+    if "prompt" not in data:
+        return None
+    default, action = _default_prompt(key)
+    template, error = _clean_prompt(data["prompt"], key, action)
+    if error:
+        return error
+    _set_prompt_override(url, key, template, default)
+    return None
+
+
 def _run_action_sync(url, action, params, source_variant=None):
     """Generic LLM action: resolve source text, interpolate {params} into the
     system prompt, run the chat call, cache the output. Returns the text."""
@@ -764,14 +839,11 @@ def _run_action_sync(url, action, params, source_variant=None):
 
     source_variant = source_variant or _action_source_variant(url, action)
     source_text = _resolve_source_text(url, action.source, source_variant)
-    system_prompt = action.system_prompt
-    for p in action.params:
-        system_prompt = system_prompt.replace("{" + p.name + "}", str(params.get(p.name, "")))
-    if source_variant == DIARIZED_SOURCE:
-        system_prompt += (
-            "\nThe input contains speaker labels. Preserve attribution for important "
-            "claims and disagreements; do not merge different speakers' positions."
-        )
+    template = _effective_prompt(url, action.id, prompt_templates.action_template(action))
+    values = prompt_templates.action_values(action, params, source_text,
+                                            source_variant == DIARIZED_SOURCE)
+    system_prompt = prompt_templates.fill(template["system"], values)
+    user_content = prompt_templates.fill(template["user"], values)
 
     chat_url, chat_model, chat_key, chat_hint, chat_model_hint, chat_url_hint = _chat_cfg_for(action.id)
     _log("action", "%s: calling LLM (model=%s, source=%d chars)",
@@ -782,13 +854,14 @@ def _run_action_sync(url, action, params, source_variant=None):
         model=chat_model,
         api_key=chat_key,
         system_prompt=system_prompt,
-        user_content=source_text,
+        user_content=user_content,
         api_key_hint=chat_hint,
         model_hint=chat_model_hint,
         url_hint=chat_url_hint,
     )
     filename = _action_output_filename(action, params, source_variant)
     cache.write_text(url, filename, out)
+    _record_prompt_used(url, filename, template)
     _log("action", "%s: done in %.1fs (%d chars -> %s)",
          action.id, time.time() - t0, len(out), filename)
     return out
@@ -985,10 +1058,14 @@ def _diarize_sync(url):
     # 4. Name speakers via the configured chat model (non-fatal)
     names = {}
     naming_error = None
+    naming_prompt = _effective_prompt(url, prompt_templates.SPEAKERS_KEY,
+                                      prompt_templates.naming_template())
     if labels:
         try:
             meta = _fetch_and_cache_metadata(url)
-            system_prompt, user_content = build_naming_prompt(base_text, meta)
+            values = prompt_templates.naming_values(base_text, meta)
+            system_prompt = prompt_templates.fill(naming_prompt["system"], values)
+            user_content = prompt_templates.fill(naming_prompt["user"], values)
             t0 = time.time()
             resp_text = chat_completion(
                 url=cfg["summarize_url"],
@@ -1009,6 +1086,7 @@ def _diarize_sync(url):
     final_text = format_diarized(merged, names=names) if names else base_text
     full = _metadata_header(url) + final_text
     cache.write_text(url, "transcript_diarized.txt", full)
+    _record_prompt_used(url, "transcript_diarized.txt", naming_prompt)
     cache.write_text(url, "speakers.json", json.dumps({
         "turns": diar["segments"],
         "speakers": diar["speakers"],
@@ -1606,6 +1684,37 @@ def list_actions_endpoint():
     })
 
 
+def _prompt_payload(url, key):
+    default, action = _default_prompt(key)
+    template = _effective_prompt(url, key, default)
+    return {
+        "key": key,
+        "template": template,
+        "default": default,
+        "overridden": template != default,
+        "tokens": [{"name": n, "description": d}
+                   for n, d in prompt_templates.token_legend(key, action)],
+    }
+
+
+@app.route("/api/prompt", methods=["GET", "DELETE"])
+def prompt_endpoint():
+    """Per-video prompt template for an action or speaker naming. GET shows
+    the effective template, the default and the token legend; DELETE resets
+    the video's edit back to the default."""
+    data = request.args if request.method == "GET" else (request.json or {})
+    url = (data.get("url") or "").strip()
+    key = (data.get("key") or "").strip()
+    if not url:
+        return jsonify({"error": "No URL provided"}), 400
+    default, _ = _default_prompt(key)
+    if default is None:
+        return jsonify({"error": f"Unknown prompt: {key}"}), 404
+    if request.method == "DELETE":
+        _set_prompt_override(url, key, default, default)
+    return jsonify(_prompt_payload(url, key))
+
+
 @app.route("/api/action/<action_id>", methods=["POST"])
 def run_action_endpoint(action_id):
     """Generic action runner — the registry-driven replacement for the
@@ -1624,9 +1733,13 @@ def run_action_endpoint(action_id):
         if p.required and not str(params.get(p.name, "")).strip():
             return jsonify({"error": f"Missing required parameter: {p.name}"}), 400
 
+    error = _apply_submitted_prompt(url, action.id, data)
+    if error:
+        return jsonify({"error": error}), 400
+    default = prompt_templates.action_template(action)
     source_variant = _action_source_variant(url, action)
     filename = _action_output_filename(action, params, source_variant)
-    cached_text = cache.read_text(url, filename)
+    cached_text = _cached_for_prompt(url, filename, _effective_prompt(url, action.id, default), default)
     if cached_text is not None:
         return jsonify({"cached": True, "text": cached_text, "filename": filename})
 
@@ -1647,8 +1760,10 @@ def diarize_endpoint():
     if not url:
         return jsonify({"error": "No URL provided"}), 400
 
-    # Check cache first
-    cached_text = cache.read_text(url, "transcript_diarized.txt")
+    error = _apply_submitted_prompt(url, prompt_templates.SPEAKERS_KEY, data)
+    if error:
+        return jsonify({"error": error}), 400
+    cached_text = _cached_diarized(url)
     if cached_text is not None:
         return jsonify({"cached": True, "text": cached_text})
 
@@ -2007,9 +2122,16 @@ def transcribe_url(url):
     return _ensure_transcript(url)
 
 
+def _cached_diarized(url):
+    """Cached speaker-labelled transcript, if made by the current naming prompt."""
+    default = prompt_templates.naming_template()
+    return _cached_for_prompt(url, "transcript_diarized.txt",
+                              _effective_prompt(url, prompt_templates.SPEAKERS_KEY, default), default)
+
+
 def diarize_url(url):
     """Return the cached-or-new speaker-labelled transcript from the web pipeline."""
-    cached = cache.read_text(url, "transcript_diarized.txt")
+    cached = _cached_diarized(url)
     if cached is not None:
         return cached
     return _diarize_sync(url)

@@ -54,7 +54,7 @@
 
           installPhase = ''
             mkdir -p $out/share/reclip $out/bin
-            cp -r app.py cli.py filenames.py playlist_archive.py playlist_snapshot.py transcript_profile.py config.py cache.py llm_client.py service.py media_extractor.py actions.py diarizer.py speakers.py paragraphize.py templates static assets $out/share/reclip/
+            cp -r app.py cli.py filenames.py playlist_archive.py playlist_snapshot.py transcript_profile.py prompt_templates.py config.py cache.py llm_client.py service.py media_extractor.py actions.py diarizer.py speakers.py paragraphize.py templates static assets $out/share/reclip/
             makeWrapper ${pythonEnv}/bin/python $out/bin/reclip \
               --add-flags "$out/share/reclip/app.py" \
               --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.ffmpeg yt-dlp pkgs.gallery-dl ]} \
