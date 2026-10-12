@@ -46,14 +46,14 @@ def cache_key(url):
 class Cache:
 	"""Filesystem cache keyed by normalized URL hash.
 
-	Stores arbitrary named files under per-URL subdirectories, maintains
-	a meta.json with last_accessed timestamps, and evicts the least-recently-
-	accessed entries when the total size exceeds max_mb.
+	Stores arbitrary named files under per-URL subdirectories and maintains
+	a meta.json with last_accessed timestamps. It never deletes on its own:
+	meta.json also holds user data (per-video prompt edits), so removal is
+	always the user's call (delete, clear, or purge_older_than).
 	"""
 
-	def __init__(self, cache_dir, max_mb=1024):
+	def __init__(self, cache_dir):
 		self.cache_dir = cache_dir
-		self.max_mb = max_mb
 		os.makedirs(cache_dir, exist_ok=True)
 
 	def _entry_dir(self, url):
@@ -81,21 +81,19 @@ class Cache:
 			return f.read()
 
 	def write_text(self, url, filename, content, meta=None):
-		"""Write text content to the cache entry for url, then evict if over limit."""
+		"""Write text content to the cache entry for url."""
 		path = self.entry_path(url, filename)
 		with open(path, "w", encoding="utf-8") as f:
 			f.write(content)
 		if meta:
 			self._write_meta(url, meta)
 		self._touch_access(url)
-		self._evict_if_needed()
 
 	def write_file(self, url, filename, src_path):
-		"""Copy a file into the cache entry directory, then evict if over limit."""
+		"""Copy a file into the cache entry directory."""
 		dst = self.entry_path(url, filename)
 		shutil.copy2(src_path, dst)
 		self._touch_access(url)
-		self._evict_if_needed()
 
 	def read_meta(self, url):
 		"""Read the meta.json for a cache entry; returns {} if absent."""
@@ -136,45 +134,48 @@ class Cache:
 				total += os.path.getsize(os.path.join(dirpath, f))
 		return total
 
-	def _evict_if_needed(self):
-		"""Remove least-recently-accessed UNPINNED entries until total size is
-		within max_mb. Pinned entries are exempt — better to overflow the
-		budget than to betray a pin."""
-		max_bytes = self.max_mb * 1024 * 1024
-		if self._total_size_bytes() <= max_bytes:
-			return
-		entries = []
+	def _dir_size_bytes(self, path):
+		return sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(path) for f in files)
+
+	def _entry_last_used(self, entry_dir):
+		"""(last_accessed, pinned) from meta.json; an entry without readable
+		meta (half-written) falls back to its directory mtime."""
+		try:
+			with open(os.path.join(entry_dir, "meta.json"), "r", encoding="utf-8") as f:
+				meta = json.load(f)
+			return float(meta.get("last_accessed") or os.path.getmtime(entry_dir)), bool(meta.get("pinned"))
+		except (OSError, ValueError, TypeError):
+			return os.path.getmtime(entry_dir), False
+
+	def purge_older_than(self, seconds, now=None):
+		"""Delete unpinned entries not used for `seconds` (by last_accessed);
+		the user-chosen replacement for automatic LRU eviction. Returns
+		{removed, freed_mb}."""
+		cutoff = (time.time() if now is None else now) - seconds
+		removed, freed = 0, 0
 		for name in os.listdir(self.cache_dir):
 			entry_dir = os.path.join(self.cache_dir, name)
 			if not os.path.isdir(entry_dir):
 				continue
-			meta_path = os.path.join(entry_dir, "meta.json")
-			accessed = 0
-			pinned = False
-			if os.path.isfile(meta_path):
-				with open(meta_path, "r") as f:
-					meta = json.load(f)
-				accessed = meta.get("last_accessed", 0)
-				pinned = bool(meta.get("pinned"))
-			if pinned:
+			last_used, pinned = self._entry_last_used(entry_dir)
+			if pinned or last_used >= cutoff:
 				continue
-			entries.append((accessed, entry_dir))
-		entries.sort()
-		for _, entry_dir in entries:
-			if self._total_size_bytes() <= max_bytes:
-				break
+			freed += self._dir_size_bytes(entry_dir)
 			shutil.rmtree(entry_dir)
+			removed += 1
+		return {"removed": removed, "freed_mb": round(freed / (1024 * 1024), 2)}
 
 	def stats(self):
-		"""Return a dict with entry_count, used_mb, max_mb, and location."""
+		"""Return a dict with entry_count, used_mb, disk_free_mb (on the cache's
+		volume) and location."""
 		entry_count = sum(
 			1 for name in os.listdir(self.cache_dir)
 			if os.path.isdir(os.path.join(self.cache_dir, name))
 		)
 		return {
 			"location": self.cache_dir,
-			"max_mb": self.max_mb,
 			"used_mb": round(self._total_size_bytes() / (1024 * 1024), 2),
+			"disk_free_mb": round(shutil.disk_usage(self.cache_dir).free / (1024 * 1024), 2),
 			"entry_count": entry_count,
 		}
 
@@ -309,7 +310,8 @@ class Cache:
 
 	def set_pinned(self, url, pinned):
 		"""Toggle the pinned flag on a cache entry; creates meta.json if
-		the entry doesn't exist yet. Pinned entries skip LRU eviction."""
+		the entry doesn't exist yet. Pinned entries survive Clear (keep pinned)
+		and age purges."""
 		path = self.entry_path(url, "meta.json")
 		meta = {"url": url}
 		if os.path.isfile(path):

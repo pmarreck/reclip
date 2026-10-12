@@ -26,10 +26,10 @@ A self-hosted, open-source video, audio, and image downloader with a clean web U
 - **Configurable actions** — Summarize / Translate / Counterargue ship as defaults in `~/.config/reclip+/actions.json`; add your own named button by adding `{id, name, source, system_prompt, params}` to the file (hot-reloaded). Actions chain: `source` is `transcript`, `diarized`, or another action's id, and missing upstream steps run automatically
 - **Text-to-speech** — local TTS playback of summaries/translations via Qwen3-TTS / Voxtral / Kokoro
 - **Image-host extraction** — Instagram / Threads / Reddit / X / Pinterest / Tumblr / Imgur / Flickr / DeviantArt carousels render as a 2-up grid via [gallery-dl](https://github.com/mikf/gallery-dl); long-press / right-click saves images directly. Tap to open raw image in a new tab.
-- **Recent cache view** — Cached entries hydrate as cards on page load (newest first), unified with fresh fetches. Pin to keep from LRU eviction, delete individually, or "Show in Finder" / "Open Folder" (loopback only).
+- **Recent cache view** — Cached entries hydrate as cards on page load (newest first), unified with fresh fetches. Pin to protect from age purges, delete individually, purge everything unused for N days/weeks/months, or "Show in Finder" / "Open Folder" (loopback only).
 - **Inline results** — view transcripts, summaries, and translations directly in the UI with expand/collapse and save-to-file
 - **Playlist support** — paste a YouTube playlist URL, get all videos as cards with batch Download All / Transcribe All / Summarize All
-- **Flat-file cache** — normalized-URL-keyed cache avoids redundant downloads, transcriptions, and LLM calls. Size-configurable with LRU eviction
+- **Flat-file cache** — normalized-URL-keyed cache avoids redundant downloads, transcriptions, and LLM calls. No size limit and no automatic deletion; the UI shows total size and free disk space
 - **Metadata headers** — transcripts include video title, channel, date, duration, and URL for context
 - **Server-Sent Events** — real-time status updates instead of polling
 - **Remote access** — opt-in bind to all interfaces for LAN / Tailscale use, with loopback-only Settings UI gate
@@ -149,7 +149,6 @@ RECLIP_API_KEY=your_key ./run
 | `RECLIP_HOST` | `127.0.0.1` | Server bind address. Set to `0.0.0.0` for LAN/Tailscale (see [Remote access](#remote-access)) |
 | `RECLIP_PORT` | `8899` | Server port |
 | `RECLIP_CACHE_DIR` | `$XDG_CACHE_HOME/reclip` | Cache directory |
-| `RECLIP_CACHE_MAX_MB` | `1024` | Max cache size in MB (LRU eviction) |
 | `RECLIP_GALLERY_DL_BROWSER` | (empty) | Opt-in browser cookie source for image-host auth: `firefox`, `chrome`, `safari`, or an explicit profile (see [Image-host extraction](#image-host-extraction)). |
 | `RECLIP_GALLERY_DL_COOKIES` | (empty) | Path to a Netscape-format `cookies.txt` file. Wins over `_BROWSER` when both are set. |
 | `RECLIP_STT_URL` | `http://localhost:8000/v1/audio/transcriptions` | Speech-to-text endpoint |

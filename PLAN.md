@@ -12,6 +12,15 @@ maintained_by: agent
       (filenames, playlist resume, playlist snapshot diff) separated from I/O
       so they port cleanly.
 
+## Next: Unlimited cache with size awareness + age purge (Peter, 2026-10-12)
+Why: per-video prompt edits live in cache meta.json; LRU eviction at 1 GB
+could silently delete them.
+- [x] Remove max_mb / LRU eviction (and RECLIP_CACHE_MAX_MB). 11:30 EDT.
+- [x] Show total size + free disk space (cache bar, footer, CLI `cache`).
+- [x] Purge entries not used in N days/weeks/months (by last_accessed;
+      half-written entries without meta use dir mtime); pinned are exempt.
+- [ ] Optional: `reclip cache purge --older-than` CLI parity.
+
 ## Next: Editable prompts per run (Peter, 2026-10-12)
 Goal: before a summary, translation or diarization (speaker naming) runs, the
 UI shows its prompt for editing. Edits never change the defaults; they are

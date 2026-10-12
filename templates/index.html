@@ -991,7 +991,7 @@
       const ce = c.cacheEntry;
       if (!ce) return '';
       const pinLabel = ce.pinned ? 'Pinned' : 'Pin';
-      const pinTitle = ce.pinned ? 'Click to unpin (LRU eviction can purge it)' : 'Pin to keep this entry safe from cache eviction';
+      const pinTitle = ce.pinned ? 'Click to unpin (age purges and Clear can then remove it)' : 'Pin to keep this entry safe from age purges and Clear (keep pinned)';
       const revealLabel = _platform === 'darwin' ? 'Show in Finder' : 'Open Folder';
       const revealBtn = _settingsLoopback && (_platform === 'darwin' || _platform === 'linux')
         ? `<button class="card-dl-btn card-btn-alt" style="font-size:0.6rem;padding:3px 9px;" onclick="revealCacheEntry(${idx})">${revealLabel}</button>`
@@ -1755,17 +1755,19 @@
         if (!data.cache) return;
         _settingsLoopback = true;
         const el = document.getElementById('configFooter');
-        const info = `Cache: ${data.cache.location} (${data.cache.used_mb} MB / ${data.cache.max_mb} MB, ${data.cache.entry_count} entries)  \u2022  STT: ${data.stt_host}  \u2022  LLM: ${data.llm_host}`;
+        const info = `Cache: ${data.cache.location} (${fmtSize(data.cache.used_mb)} used, ${fmtSize(data.cache.disk_free_mb)} free on disk, ${data.cache.entry_count} entries)  \u2022  STT: ${data.stt_host}  \u2022  LLM: ${data.llm_host}`;
         el.innerHTML = esc(info) + `<button class="settings-link" onclick="openSettings()">Settings</button>`;
       } catch {}
     })();
 
     async function loadCacheEntries() {
       try {
-        const [entriesRes, svcRes] = await Promise.all([
+        const [entriesRes, svcRes, statsRes] = await Promise.all([
           fetch('/api/cache/entries'),
           fetch('/api/service').catch(() => null),
+          fetch('/api/cache/stats').catch(() => null),
         ]);
+        const stats = statsRes && statsRes.ok ? await statsRes.json() : null;
         if (svcRes && svcRes.ok) {
           const svc = await svcRes.json();
           _platform = svc.platform || '';
@@ -1773,10 +1775,10 @@
         if (!entriesRes.ok) return;
         const data = await entriesRes.json();
         const entries = data.entries || [];
-        if (!entries.length) return;
+        if (!entries.length) { document.getElementById('clear-all-bar')?.remove(); return; }
 
         // Show a "Clear All" button only when there are cached entries.
-        renderClearAllBar(entries.length);
+        renderClearAllBar(entries.length, stats);
 
         for (const e of entries) {
           const idx = cardData.length;
@@ -1822,15 +1824,51 @@
       };
     }
 
-    function renderClearAllBar(count) {
+    const PURGE_UNIT_DAYS = { days: 1, weeks: 7, months: 30 };
+
+    async function purgeOldCache() {
+      const amount = Number(document.getElementById('purge-amount')?.value);
+      const unit = document.getElementById('purge-unit')?.value || 'days';
+      const status = document.getElementById('purge-status');
+      if (!(amount > 0)) { document.getElementById('purge-amount')?.focus(); return; }
+      const days = amount * PURGE_UNIT_DAYS[unit];
+      if (!confirm(`Delete every unpinned cache entry not used in the last ${amount} ${unit}?`)) return;
+      try {
+        const r = await fetch('/api/cache/purge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ older_than_days: days }),
+        });
+        const data = await r.json();
+        if (!r.ok) { if (status) status.textContent = data.error || 'Purge failed'; return; }
+        document.getElementById('cards').innerHTML = '';
+        cardData = [];
+        await loadCacheEntries();
+        const after = document.getElementById('purge-status');
+        if (after) after.textContent = `Purged ${data.removed} ${data.removed === 1 ? 'entry' : 'entries'}, freed ${fmtSize(data.freed_mb)}.`;
+      } catch (err) {
+        if (status) status.textContent = err.message;
+      }
+    }
+
+    function renderClearAllBar(count, stats) {
       const existing = document.getElementById('clear-all-bar');
       if (existing) existing.remove();
       const bar = document.createElement('div');
       bar.id = 'clear-all-bar';
-      bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin:18px 0 10px 0;padding:8px 12px;background:var(--card);border:1.5px solid var(--card-border);border-radius:9px;';
+      bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:18px 0 10px 0;padding:8px 12px;background:var(--card);border:1.5px solid var(--card-border);border-radius:9px;';
       bar.innerHTML = `
-        <span class="hint" style="font-size:0.7rem;">${count} cached ${count === 1 ? 'entry' : 'entries'} (most recent first)</span>
-        <button class="card-dl-btn card-btn-alt" style="font-size:0.7rem;padding:4px 10px;" onclick="clearAllCache()">Clear All</button>`;
+        <span class="hint" style="font-size:0.7rem;">${count} cached ${count === 1 ? 'entry' : 'entries'}${stats ? `, ${fmtSize(stats.used_mb)} total (${fmtSize(stats.disk_free_mb)} free on disk)` : ''}, most recent first. No size limit; nothing is deleted automatically.</span>
+        <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span class="hint" style="font-size:0.7rem;">Purge unpinned not used in</span>
+          <input id="purge-amount" type="number" min="1" value="30" style="width:56px;padding:3px 6px;border:1.5px solid var(--card-border);border-radius:7px;font-family:'DM Mono',monospace;font-size:0.7rem;background:var(--card);color:var(--fg);">
+          <select id="purge-unit" style="padding:3px 6px;border:1.5px solid var(--card-border);border-radius:7px;font-size:0.7rem;background:var(--card);color:var(--fg);">
+            <option value="days">days</option><option value="weeks">weeks</option><option value="months">months</option>
+          </select>
+          <button class="card-dl-btn card-btn-alt" style="font-size:0.7rem;padding:4px 10px;" onclick="purgeOldCache()">Purge</button>
+          <button class="card-dl-btn card-btn-alt" style="font-size:0.7rem;padding:4px 10px;" onclick="clearAllCache()">Clear All</button>
+          <span id="purge-status" class="hint" style="font-size:0.7rem;"></span>
+        </span>`;
       const cards = document.getElementById('cards');
       cards.parentNode.insertBefore(bar, cards);
     }
@@ -1859,7 +1897,7 @@
             <button class="modal-close" onclick="closeSettings()" aria-label="Close">\u2715</button>
           </div>
           <div class="modal-body">
-            <p class="hint">Edit the config file directly. Uses shell-style <code>KEY=VALUE</code> with bash interpolation: <code>\${VAR}</code> or <code>\${VAR:-default}</code>. Changes take effect on the next API call (within ~5s). <strong>Note:</strong> <code>cache_dir</code> and <code>cache_max_mb</code> require a server restart.</p>
+            <p class="hint">Edit the config file directly. Uses shell-style <code>KEY=VALUE</code> with bash interpolation: <code>\${VAR}</code> or <code>\${VAR:-default}</code>. Changes take effect on the next API call (within ~5s). <strong>Note:</strong> <code>cache_dir</code> requires a server restart.</p>
             <textarea class="modal-textarea" id="settings-textarea">${esc(data.content)}</textarea>
             <div id="service-section"></div>
           </div>
@@ -2048,7 +2086,7 @@
           const d = await cfgRes.json();
           if (d.cache) {
             const el = document.getElementById('configFooter');
-            const info = `Cache: ${d.cache.location} (${d.cache.used_mb} MB / ${d.cache.max_mb} MB, ${d.cache.entry_count} entries)  \u2022  STT: ${d.stt_host}  \u2022  LLM: ${d.llm_host}`;
+            const info = `Cache: ${d.cache.location} (${fmtSize(d.cache.used_mb)} used, ${fmtSize(d.cache.disk_free_mb)} free on disk, ${d.cache.entry_count} entries)  \u2022  STT: ${d.stt_host}  \u2022  LLM: ${d.llm_host}`;
             el.innerHTML = esc(info) + `<button class="settings-link" onclick="openSettings()">Settings</button>`;
           }
         }

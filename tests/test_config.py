@@ -35,17 +35,10 @@ def test_explicit_cache_dir(monkeypatch, tmp_path):
 	assert cfg["cache_dir"] == str(tmp_path / "custom")
 
 
-def test_default_cache_max_mb():
-	from config import load_config
-	cfg = load_config()
-	assert cfg["cache_max_mb"] == 1024
-
-
-def test_explicit_cache_max_mb(monkeypatch):
+def test_cache_has_no_size_limit_setting(monkeypatch):
 	monkeypatch.setenv("RECLIP_CACHE_MAX_MB", "2048")
 	from config import load_config
-	cfg = load_config()
-	assert cfg["cache_max_mb"] == 2048
+	assert "cache_max_mb" not in load_config()
 
 
 def test_gallery_browser_cookie_extraction_is_opt_in(monkeypatch):

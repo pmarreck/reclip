@@ -33,7 +33,6 @@ RECLIP_PORT=${RECLIP_PORT:-8899}
 
 # --- Cache (requires restart to take effect) ---
 RECLIP_CACHE_DIR=${RECLIP_CACHE_DIR}
-RECLIP_CACHE_MAX_MB=${RECLIP_CACHE_MAX_MB:-1024}
 
 # --- Image scrapers (gallery-dl auth) ---
 # Many image hosts (Instagram, Threads, Reddit, X/Twitter) reject anonymous
@@ -331,10 +330,6 @@ class Config:
 
 		cache_dir = get("RECLIP_CACHE_DIR") or _default_cache_dir()
 		try:
-			cache_max_mb = int(get("RECLIP_CACHE_MAX_MB", "1024"))
-		except ValueError:
-			cache_max_mb = 1024
-		try:
 			host_port = int(get("RECLIP_PORT", "8899"))
 		except ValueError:
 			host_port = 8899
@@ -344,7 +339,6 @@ class Config:
 			"host": get("RECLIP_HOST", "127.0.0.1"),
 			"port": host_port,
 			"cache_dir": os.path.expanduser(cache_dir),
-			"cache_max_mb": cache_max_mb,
 			"gallery_dl_cookies": os.path.expanduser(gallery_dl_cookies) if gallery_dl_cookies else "",
 			"gallery_dl_browser": get_allow_empty("RECLIP_GALLERY_DL_BROWSER"),
 			"youtube_account_browser": get_allow_empty("RECLIP_YOUTUBE_ACCOUNT_BROWSER"),

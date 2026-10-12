@@ -28,7 +28,7 @@ def tmp_cache(tmp_path, monkeypatch):
     os.environ["RECLIP_CACHE_MAX_MB"] = "10"
 
     # Reinitialize module-level state so routes use only this test's paths.
-    app.cache = Cache(str(cache_dir), max_mb=10)
+    app.cache = Cache(str(cache_dir))
     monkeypatch.setattr(app, "DOWNLOAD_DIR", str(download_dir))
 
     yield cache_dir

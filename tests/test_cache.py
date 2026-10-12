@@ -57,24 +57,24 @@ class TestNormalizeUrl:
 class TestCacheReadWrite:
 	def test_cache_dir_created_on_init(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache / "sub"), max_mb=10)
+		c = Cache(str(tmp_cache / "sub"))
 		assert os.path.isdir(str(tmp_cache / "sub"))
 
 	def test_write_and_read_text(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		url = "https://youtube.com/watch?v=test1"
 		c.write_text(url, "transcript.txt", "Hello world")
 		assert c.read_text(url, "transcript.txt") == "Hello world"
 
 	def test_read_missing_returns_none(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		assert c.read_text("https://example.com", "transcript.txt") is None
 
 	def test_write_updates_meta(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		url = "https://youtube.com/watch?v=test2"
 		c.write_text(url, "transcript.txt", "content", meta={"title": "Test", "url": url})
 		meta = c.read_meta(url)
@@ -83,7 +83,7 @@ class TestCacheReadWrite:
 
 	def test_read_updates_last_accessed(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		url = "https://youtube.com/watch?v=test3"
 		c.write_text(url, "transcript.txt", "content")
 		meta_before = c.read_meta(url)
@@ -94,7 +94,7 @@ class TestCacheReadWrite:
 
 	def test_has_file(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		url = "https://youtube.com/watch?v=test4"
 		assert not c.has_file(url, "audio.mp3")
 		c.write_text(url, "audio.mp3", "fake audio")
@@ -102,7 +102,7 @@ class TestCacheReadWrite:
 
 	def test_entry_path(self, tmp_cache):
 		from cache import Cache, cache_key
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		url = "https://youtube.com/watch?v=test5"
 		path = c.entry_path(url, "audio.mp3")
 		assert path.endswith("audio.mp3")
@@ -110,54 +110,65 @@ class TestCacheReadWrite:
 
 	def test_stats(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		c.write_text("https://a.com", "t.txt", "aaa")
 		c.write_text("https://b.com", "t.txt", "bbb")
 		stats = c.stats()
 		assert stats["entry_count"] == 2
 		assert stats["used_mb"] >= 0
-		assert stats["max_mb"] == 10
+		assert "max_mb" not in stats
+		assert stats["disk_free_mb"] > 0
 		assert stats["location"] == str(tmp_cache)
 
 
-class TestCacheEviction:
-	def test_evicts_oldest_when_over_limit(self, tmp_path):
-		from cache import Cache
-		# 1 KB limit
-		c = Cache(str(tmp_path / "evict"), max_mb=0.001)
-		# Write entries that exceed 1 KB total
-		c.write_text("https://a.com", "data.txt", "A" * 600, meta={"url": "https://a.com"})
-		time.sleep(0.01)
-		c.write_text("https://b.com", "data.txt", "B" * 600, meta={"url": "https://b.com"})
-		# The oldest entry (a.com) should have been evicted
-		assert c.read_text("https://a.com", "data.txt") is None
-		assert c.read_text("https://b.com", "data.txt") is not None
+class TestNoEvictionAndAgePurge:
+	"""The cache never deletes on its own (per-video prompt edits live in
+	meta.json); the user purges entries not used for a chosen time."""
+	DAY = 86400
+	NOW = 1_800_000_000
 
-	def test_pinned_entries_survive_eviction(self, tmp_path):
-		"""Pinned entries are exempt from LRU eviction even when over budget."""
-		from cache import Cache
-		c = Cache(str(tmp_path / "pin-evict"), max_mb=0.001)
-		c.write_text("https://pinned.com", "data.txt", "P" * 600, meta={"url": "https://pinned.com"})
-		c.set_pinned("https://pinned.com", True)
-		time.sleep(0.01)
-		# Write a new entry that pushes total over budget
-		c.write_text("https://transient.com", "data.txt", "T" * 600, meta={"url": "https://transient.com"})
-		# Pinned entry must still be there
-		assert c.read_text("https://pinned.com", "data.txt") == "P" * 600
-		# Eviction may or may not have purged transient (depends on order),
-		# but pinned must survive regardless.
+	def _entry(self, c, url, days_ago, pinned=False, size=100):
+		import json
+		c.write_text(url, "data.txt", "x" * size)
+		meta = {"url": url, "last_accessed": self.NOW - days_ago * self.DAY, "pinned": pinned}
+		with open(c.entry_path(url, "meta.json"), "w") as fh:
+			json.dump(meta, fh)
 
-	def test_pinned_evicts_when_only_pinned_exceeds_budget(self, tmp_path):
-		"""If even pinned entries alone exceed the budget, eviction is a no-op
-		rather than purging pinned. Better to over-fill than betray the pin."""
+	def test_writes_never_evict(self, tmp_path):
 		from cache import Cache
-		c = Cache(str(tmp_path / "all-pinned"), max_mb=0.001)
-		# Pin BEFORE writing so the eviction pass that fires inside write_text
-		# already sees the pin marker.
-		c.set_pinned("https://a.com", True)
-		c.write_text("https://a.com", "data.txt", "A" * 1200, meta={"url": "https://a.com"})
-		# Pinned, exceeds budget — eviction must skip it rather than purge.
-		assert c.read_text("https://a.com", "data.txt") is not None
+		c = Cache(str(tmp_path / "c"))
+		for i in range(5):
+			c.write_text(f"https://{i}.com", "data.txt", "A" * 600)
+		assert c.stats()["entry_count"] == 5
+
+	def test_purge_classifies_entries_by_last_use_and_spares_pins(self, tmp_path):
+		from cache import Cache, cache_key
+		c = Cache(str(tmp_path / "c"))
+		ages = {"https://fresh.com": 1, "https://recent.com": 29, "https://stale.com": 31,
+		        "https://ancient.com": 400}
+		for url, days in ages.items():
+			self._entry(c, url, days, size=1024 * 1024)
+		self._entry(c, "https://pinned-stale.com", 400, pinned=True)
+		bare = tmp_path / "c" / ("f" * 64)  # half-written entry: no meta.json, old mtime
+		bare.mkdir()
+		os.utime(bare, (self.NOW - 90 * self.DAY,) * 2)
+		young_bare = tmp_path / "c" / ("e" * 64)
+		young_bare.mkdir()
+		os.utime(young_bare, (self.NOW,) * 2)
+
+		result = c.purge_older_than(30 * self.DAY, now=self.NOW)
+
+		remaining = set(os.listdir(tmp_path / "c"))
+		assert remaining == {cache_key(u) for u in ("https://fresh.com", "https://recent.com",
+		                                           "https://pinned-stale.com")} | {"e" * 64}
+		assert result["removed"] == 3
+		assert 1.9 < result["freed_mb"] < 2.1
+
+	def test_purge_with_nothing_old_removes_nothing(self, tmp_path):
+		from cache import Cache
+		c = Cache(str(tmp_path / "c"))
+		self._entry(c, "https://a.com", 2)
+		assert c.purge_older_than(7 * self.DAY, now=self.NOW) == {"removed": 0, "freed_mb": 0.0}
 
 
 class TestListEntries:
@@ -166,12 +177,12 @@ class TestListEntries:
 
 	def test_returns_empty_for_empty_cache(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		assert c.list_entries() == []
 
 	def test_returns_entries_most_recent_first(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		c.write_text("https://oldest.com", "transcript.txt", "old", meta={"url": "https://oldest.com", "title": "Oldest"})
 		time.sleep(0.01)
 		c.write_text("https://middle.com", "transcript.txt", "mid", meta={"url": "https://middle.com", "title": "Middle"})
@@ -187,7 +198,7 @@ class TestListEntries:
 	def test_entry_includes_what_is_cached(self, tmp_cache, audio_filename):
 		"""Each entry exposes presence flags so the UI knows which buttons to show."""
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		url = "https://example.com/v"
 		c.write_text(url, "transcript.txt", "T", meta={"url": url, "title": "Vid"})
 		c.write_text(url, "summary.txt", "S")
@@ -204,7 +215,7 @@ class TestListEntries:
 
 	def test_media_flags_classify_a_mixed_entry_set(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		cases = [
 			("https://example.com/internal-audio", "audio.m4a", True, False),
 			("https://example.com/download-audio", "audio-192k.mp3", True, False),
@@ -222,7 +233,7 @@ class TestListEntries:
 
 	def test_entry_includes_pinned_flag(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		url = "https://example.com/p"
 		c.write_text(url, "transcript.txt", "x", meta={"url": url})
 		c.set_pinned(url, True)
@@ -233,7 +244,7 @@ class TestListEntries:
 class TestDeleteAndClear:
 	def test_delete_entry_removes_dir(self, tmp_cache):
 		from cache import Cache, cache_key
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		url = "https://to-delete.com"
 		c.write_text(url, "x.txt", "x", meta={"url": url})
 		entry_dir = os.path.join(str(tmp_cache), cache_key(url))
@@ -243,19 +254,19 @@ class TestDeleteAndClear:
 
 	def test_delete_unknown_entry_returns_false(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		assert c.delete_entry_by_hash("0" * 64) is False
 
 	def test_delete_rejects_path_traversal(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		# .. / and / must be rejected before they reach disk operations
 		for bad in ("..", "..\\", "../foo", "foo/bar", "/abs/path", ""):
 			assert c.delete_entry_by_hash(bad) is False
 
 	def test_clear_all_removes_all_entries(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		c.write_text("https://a.com", "x.txt", "a", meta={"url": "https://a.com"})
 		c.write_text("https://b.com", "x.txt", "b", meta={"url": "https://b.com"})
 		assert c.clear_all() == 2
@@ -264,7 +275,7 @@ class TestDeleteAndClear:
 	def test_clear_all_respects_pin_when_keep_pinned(self, tmp_cache):
 		"""clear_all(keep_pinned=True) keeps pinned entries."""
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		c.write_text("https://pin.com", "x.txt", "p", meta={"url": "https://pin.com"})
 		c.set_pinned("https://pin.com", True)
 		c.write_text("https://not.com", "x.txt", "n", meta={"url": "https://not.com"})
@@ -278,7 +289,7 @@ class TestDeleteAndClear:
 class TestPinning:
 	def test_set_pinned_true_then_false(self, tmp_cache):
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		url = "https://pin-toggle.com"
 		c.write_text(url, "x.txt", "y", meta={"url": url})
 		c.set_pinned(url, True)
@@ -289,6 +300,6 @@ class TestPinning:
 	def test_pin_unknown_url_creates_meta(self, tmp_cache):
 		"""Pinning before any content is cached should work — meta.json gets created."""
 		from cache import Cache
-		c = Cache(str(tmp_cache), max_mb=10)
+		c = Cache(str(tmp_cache))
 		c.set_pinned("https://no-content.com", True)
 		assert c.read_meta("https://no-content.com").get("pinned") is True

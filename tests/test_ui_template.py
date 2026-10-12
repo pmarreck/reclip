@@ -132,3 +132,21 @@ def test_edited_prompt_is_sent_with_the_run_request():
 	run = _source_between(template, "    function runPromptEditor(idx) {", "\n    }\n")
 	assert "speakersCard(idx, prompt)" in run
 	assert "runAction(idx, ed.key, params, prompt)" in run
+
+
+def test_cache_bar_shows_total_size_and_free_disk():
+	template = TEMPLATE_PATH.read_text()
+	bar = _source_between(template, "    function renderClearAllBar(count, stats) {", "\n    }\n")
+	assert "fmtSize(stats.used_mb)" in bar and "fmtSize(stats.disk_free_mb)" in bar
+	assert "renderClearAllBar(entries.length, stats)" in template
+	assert "max_mb" not in template
+
+
+def test_purge_control_sends_days_and_never_mentions_eviction():
+	template = TEMPLATE_PATH.read_text()
+	purge = _source_between(template, "    async function purgeOldCache() {", "\n    }\n")
+	assert "fetch('/api/cache/purge'" in purge
+	assert "JSON.stringify({ older_than_days: days })" in purge
+	assert "PURGE_UNIT_DAYS" in purge
+	assert "const PURGE_UNIT_DAYS = { days: 1, weeks: 7, months: 30 };" in template
+	assert "LRU eviction" not in template

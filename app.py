@@ -35,7 +35,7 @@ DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 cfg = load_config()
-cache = Cache(cfg["cache_dir"], cfg["cache_max_mb"])
+cache = Cache(cfg["cache_dir"])
 actions_registry = ActionsRegistry()
 
 jobs = {}
@@ -1450,6 +1450,18 @@ def cache_clear():
     return jsonify({"ok": True, "removed": removed})
 
 
+@app.route("/api/cache/purge", methods=["POST"])
+def cache_purge():
+    """Delete unpinned entries not used in the last `older_than_days` days
+    (the cache never evicts on its own)."""
+    body = request.get_json(silent=True) or {}
+    days = body.get("older_than_days")
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or days <= 0:
+        return jsonify({"error": "older_than_days must be a positive number"}), 400
+    result = cache.purge_older_than(days * 86400)
+    return jsonify({"ok": True, **result})
+
+
 @app.route("/api/cache/entry/<entry_hash>/reveal", methods=["POST"])
 def cache_reveal_entry(entry_hash):
     """Open the cache entry's directory in the OS file manager. Loopback-only —
@@ -1490,7 +1502,7 @@ def get_config():
         "cache": {
             "location": stats["location"],
             "used_mb": stats["used_mb"],
-            "max_mb": stats["max_mb"],
+            "disk_free_mb": stats["disk_free_mb"],
             "entry_count": stats["entry_count"],
         },
         "stt_host": f"{stt_parsed.hostname}:{stt_parsed.port}",

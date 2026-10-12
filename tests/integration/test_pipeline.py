@@ -86,7 +86,7 @@ def cfg_and_cache(integration_cache):
 	import cache as cache_mod
 	importlib.reload(config_mod)
 	cfg = config_mod.load_config()
-	cache_obj = cache_mod.Cache(cfg["cache_dir"], cfg["cache_max_mb"])
+	cache_obj = cache_mod.Cache(cfg["cache_dir"])
 	return cfg, cache_obj
 
 

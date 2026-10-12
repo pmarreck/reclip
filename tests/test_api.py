@@ -27,9 +27,32 @@ class TestCacheStatsEndpoint:
         data = resp.get_json()
         assert resp.status_code == 200
         assert "location" in data
-        assert "max_mb" in data
+        assert "max_mb" not in data
+        assert data["disk_free_mb"] > 0
         assert "used_mb" in data
         assert "entry_count" in data
+
+
+class TestCachePurgeEndpoint:
+    def test_purge_takes_days_and_reports(self, client, tmp_cache, monkeypatch):
+        import app
+        seen = []
+        monkeypatch.setattr(app.cache, "purge_older_than",
+                            lambda seconds: seen.append(seconds) or {"removed": 2, "freed_mb": 5.5})
+        resp = client.post("/api/cache/purge", json={"older_than_days": 30})
+        assert resp.status_code == 200
+        assert resp.get_json() == {"ok": True, "removed": 2, "freed_mb": 5.5}
+        assert seen == [30 * 86400]
+
+    def test_purge_rejects_bad_ages(self, client, tmp_cache):
+        for body in ({}, {"older_than_days": 0}, {"older_than_days": -3},
+                     {"older_than_days": "soon"}, {"older_than_days": True}):
+            assert client.post("/api/cache/purge", json=body).status_code == 400, body
+
+    def test_config_footer_has_no_cache_limit(self, client, tmp_cache):
+        data = client.get("/api/config").get_json()
+        assert "max_mb" not in data["cache"]
+        assert data["cache"]["disk_free_mb"] > 0
 
 
 class TestCacheEntriesEndpoints:
@@ -1352,7 +1375,7 @@ class TestTTSPipelineBoundary:
         from cache import Cache
 
         url = "https://youtube.com/watch?v=mdtest1"
-        c = Cache(str(tmp_cache), max_mb=10)
+        c = Cache(str(tmp_cache))
         # Cache a summary that contains markdown the user expects to keep
         markdown_summary = "**Heading**\n\n* first point\n* second **important** point"
         c.write_text(url, "summary.txt", markdown_summary)

@@ -407,7 +407,7 @@ def cmd_cache(_args):
 	"""Show the shared cache's current usage."""
 	stats = _workflows().cache.stats()
 	print(f"Location:  {stats['location']}")
-	print(f"Used:      {stats['used_mb']} MB / {stats['max_mb']} MB")
+	print(f"Used:      {stats['used_mb']} MB (no size limit; {stats['disk_free_mb']} MB free on disk)")
 	print(f"Entries:   {stats['entry_count']}")
 	return 0
 
@@ -415,7 +415,7 @@ def cmd_cache(_args):
 def cmd_config(_args):
 	"""Show configured endpoint and model names without revealing API keys."""
 	cfg = _workflows().cfg
-	for name in ("cache_dir", "cache_max_mb", "stt_url", "stt_model", "summarize_url",
+	for name in ("cache_dir", "stt_url", "stt_model", "summarize_url",
 			"summarize_model", "tts_url", "tts_model"):
 		print(f"{name}: {cfg[name]}")
 	return 0
