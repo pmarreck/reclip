@@ -572,6 +572,29 @@ def test_playlist_links_retellings_across_the_folder(monkeypatch, tmp_path, caps
 	capsys.readouterr()
 
 
+
+def test_playlist_applies_experiencer_aliases_to_new_and_existing_files(monkeypatch, tmp_path, capsys):
+	import json
+	(tmp_path / ".experiencers.json").write_text(json.dumps(
+		{"Brianna Lafferty": "Bri Lafferty", "Vinny Tolman": "Vinney Tolman"}))
+	old = lambda title, who: transcript_profile.render_markdown(
+		{"title": title}, dict(transcript_profile.parse_profile_response("{}"), experiencers=[who]), "x")
+	(tmp_path / "039 - Sim [Bri Lafferty].md").write_text(old("Sim", "Bri Lafferty"))
+	(tmp_path / "052 - Future [Vinny Tolman].md").write_text(old("Future", "Vinny Tolman"))
+	workflows = FakePlaylistWorkflows(ENTRIES[1:2], profiles={"https://y/2": {"experiencers": ["Brianna Lafferty"]}})
+	workflows.diarize_url = lambda url: HEADERED
+	monkeypatch.setattr(cli, "_workflows", lambda: workflows)
+
+	assert cli.main(["playlist", PLAYLIST, "-o", str(tmp_path)]) == 0
+
+	meta = lambda n: transcript_profile.parse_frontmatter((tmp_path / n).read_text())
+	assert meta("1 - Second [Bri Lafferty].md")["experiencers"] == ["Bri Lafferty"]
+	assert meta("1 - Second [Bri Lafferty].md")["retellings"] == ["039 - Sim [Bri Lafferty].md"]
+	assert meta("039 - Sim [Bri Lafferty].md")["retellings"] == ["1 - Second [Bri Lafferty].md"]
+	assert meta("052 - Future [Vinny Tolman].md")["experiencers"] == ["Vinney Tolman"]
+	capsys.readouterr()
+
+
 class FakeSnapshot:
 	def __init__(self, result=None, error=None):
 		self.calls = []

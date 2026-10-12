@@ -151,3 +151,11 @@ def test_retellings_group_by_normalized_name_over_a_corpus():
 		"011.md": ["010.md"],
 		"001.md": [],
 	}
+
+
+def test_canonical_names_applies_aliases_insensitively_and_dedupes():
+	aliases = {"Jeffery Olsen": "Jeff Olsen", "Dr. Brianna Lafferty": "Bri Lafferty"}
+	names = ["jeffery  olsen", "Jeff Olsen", "Brianna Lafferty", "Ann"]
+
+	assert tp.canonical_names(names, aliases) == ["Jeff Olsen", "Bri Lafferty", "Ann"]
+	assert tp.canonical_names(names, {}) == names

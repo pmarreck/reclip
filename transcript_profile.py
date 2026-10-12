@@ -222,6 +222,14 @@ def _person_key(name):
 	return _HONORIFIC.sub("", " ".join(name.casefold().split()))
 
 
+def canonical_names(names, aliases):
+	"""Names with spelling variants mapped to one canonical spelling (the LLM
+	writes 'Jeffery Olsen' in one file and 'Jeff Olsen' in another); keys match
+	case-, spacing- and honorific-insensitively; duplicates collapse."""
+	lookup = {_person_key(variant): canon for variant, canon in aliases.items()}
+	return _unique([lookup.get(_person_key(name), name) for name in names])
+
+
 def link_retellings(files):
 	"""{file: [other files sharing an experiencer]} over the whole corpus;
 	names match case-, spacing- and honorific-insensitively."""

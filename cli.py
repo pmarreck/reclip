@@ -59,6 +59,8 @@ def _write_text_atomic(path, text):
 
 
 PLAYLIST_MANIFEST = ".reclip-playlist.json"
+# {"Variant Spelling": "Canonical Name"} kept by hand in the playlist folder.
+CORPUS_ALIASES = ".experiencers.json"
 # Pause between attempted videos; ~68 back-to-back downloads tripped YouTube's
 # "confirm you're not a bot" check on 2026-10-10.
 PLAYLIST_DEFAULT_DELAY_SECONDS = 30
@@ -88,7 +90,7 @@ def classify_playlist_failure(message):
 	return "retry"
 
 
-def _load_manifest(path):
+def _load_manifest(path, what="playlist manifest"):
 	"""Video URL -> output filename from earlier runs; empty (with a warning)
 	if missing or unreadable, so resume falls back to filename matching."""
 	if not os.path.exists(path):
@@ -100,7 +102,7 @@ def _load_manifest(path):
 			raise ValueError("not an object")
 		return data
 	except (OSError, ValueError) as e:
-		print(f"Warning: ignoring unreadable playlist manifest {path}: {e}", file=sys.stderr)
+		print(f"Warning: ignoring unreadable {what} {path}: {e}", file=sys.stderr)
 		return {}
 
 
@@ -132,7 +134,7 @@ def _needs_profile(path):
 		return "profile_error" in transcript_profile.parse_frontmatter(fh.read())
 
 
-def _corpus_document(workflows, url, text, index, total, title, log):
+def _corpus_document(workflows, url, text, index, total, title, log, aliases=None):
 	"""(filename, Markdown) for one transcript: frontmatter from the LLM
 	profile, or header-only frontmatter plus profile_error when it fails."""
 	header, body = transcript_profile.split_transcript(text)
@@ -144,15 +146,18 @@ def _corpus_document(workflows, url, text, index, total, title, log):
 	except Exception as e:
 		profile, error = transcript_profile.parse_profile_response("{}"), str(e)
 		log(f"profile failed (kept transcript; rerun to retry): {error}")
+	profile = dict(profile, experiencers=transcript_profile.canonical_names(
+		profile["experiencers"], aliases or {}))
 	md = transcript_profile.render_markdown(header, profile, body, position=index)
 	if error:
 		md = transcript_profile.with_frontmatter(md, {"profile_error": error})
 	return transcript_profile.corpus_filename(index, total, title or url, profile["experiencers"]), md
 
 
-def _link_corpus_retellings(out_dir):
+def _link_corpus_retellings(out_dir, aliases=None):
 	"""Rewrite each Markdown transcript's 'retellings' to the other files in
-	the folder that share an experiencer."""
+	the folder that share an experiencer, first mapping its experiencers to
+	their canonical spellings from the alias file."""
 	docs = {}
 	for name in sorted(os.listdir(out_dir)):
 		if name.endswith(".md") and not name.startswith("."):
@@ -162,11 +167,13 @@ def _link_corpus_retellings(out_dir):
 	for name, md in docs.items():
 		meta = transcript_profile.parse_frontmatter(md)
 		if "experiencers" in meta:
-			people[name] = meta["experiencers"]
+			people[name] = transcript_profile.canonical_names(meta["experiencers"], aliases or {})
 	for name, others in transcript_profile.link_retellings(people).items():
-		if transcript_profile.parse_frontmatter(docs[name]).get("retellings") != others:
+		meta = transcript_profile.parse_frontmatter(docs[name])
+		updates = {"experiencers": people[name], "retellings": others}
+		if any(meta.get(k) != v for k, v in updates.items()):
 			_write_text_atomic(os.path.join(out_dir, name),
-				transcript_profile.with_frontmatter(docs[name], {"retellings": others}))
+				transcript_profile.with_frontmatter(docs[name], updates))
 
 
 def cmd_info(args):
@@ -216,6 +223,7 @@ def cmd_playlist(args):
 	os.makedirs(args.out_dir, exist_ok=True)
 	manifest_path = os.path.join(args.out_dir, PLAYLIST_MANIFEST)
 	manifest = _load_manifest(manifest_path)
+	aliases = _load_manifest(os.path.join(args.out_dir, CORPUS_ALIASES), "experiencer alias file")
 	total = len(entries)
 	failures = []
 	unavailable = []
@@ -258,7 +266,7 @@ def cmd_playlist(args):
 				attempted = True
 				log("transcribing")
 				text = transcribe(url)
-			name_md, md = _corpus_document(workflows, url, text, index, total, entry.get("title"), log)
+			name_md, md = _corpus_document(workflows, url, text, index, total, entry.get("title"), log, aliases)
 		except KeyboardInterrupt:
 			raise
 		except Exception as e:
@@ -283,7 +291,7 @@ def cmd_playlist(args):
 		if done and os.path.abspath(done) != os.path.abspath(path):
 			_trash(done)
 		print(path, flush=True)
-	_link_corpus_retellings(args.out_dir)
+	_link_corpus_retellings(args.out_dir, aliases)
 	not_reached = total - stopped_at if stopped_at else 0
 	done_count = total - len(failures) - len(unavailable) - not_reached
 	print(
