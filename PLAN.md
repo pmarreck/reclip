@@ -15,10 +15,29 @@ maintained_by: agent
 ## Next: Queryable transcript corpus (Peter, 2026-10-11)
 Goal: ~/Code/nde-transcriptions becomes a repository of accounts he can
 compile metadata about or query with AI.
-- [ ] Experiencer name(s) in brackets before the extension (Peter's ask).
-- [ ] Markdown output with YAML frontmatter (experiencer, tags, topics, ...).
-- [ ] Rename existing .txt files and update `.reclip-playlist.json` to match,
-      so resume does not redo them.
+- [x] Experiencer name(s) in brackets before the extension. 2026-10-11 18:09 EDT.
+- [x] Markdown output with frontmatter: Greyson NDE Scale slugs as fixed
+      vocabulary + free tags/topics (Peter chose this), built into
+      `reclip playlist` (Peter chose in-reclip over a one-off). a7d54ea.
+- [x] Existing .txt upgraded in place by the next playlist run; manifest
+      updated; old files to Trash. 2026-10-11 18:09 EDT.
+- [x] Conversion run: 121/135 written, 14 unavailable, 0 failed, 0
+      profile_error; #135 (Jeremy Down) transcribed fresh. 2026-10-11 21:29 EDT.
+- [x] Two hand-added #39 files converted (cached profiles). 21:30 EDT.
+- [x] Spot-check names: unified 5 LLM spelling variants by one-off script
+      (Vinney Todd/Vinney Tolman, William/Bill Tortorella, Jeffery/Jeff Olsen,
+      Brianna/Bri Lafferty, Crone/Krohn); manifest updated, retellings
+      relinked. Backup: .backup-after-markdown-2026-10-11.tar.gz. 21:30 EDT.
+      Note: #18 and #115 share a title but are different people (Jacob King,
+      Salvador Mello).
+- [ ] Durable fix for spelling variants: an alias file in the corpus folder
+      (e.g. `.experiencers.json`) applied by `link_retellings` and the
+      filename bracket, so future runs don't reintroduce them.
+- [x] Profile concurrency measured with a reverse-order prewarmer: ~3.7 s/KB
+      with two at once vs 3.3-4.7 s/KB alone, so roughly break-even (long
+      prompts, short replies). No `--jobs` option built. 19:30 EDT.
+- [x] ~/Documents/NDE_Accounts.md (123 accounts, 4.08 MB) scp'd to
+      thelio-nixos:~/Documents/, sha256 matches. 21:30 EDT.
 
 ## Active: Weekly playlist snapshot + "Gone Missing" report (2026-10-10)
 - [x] Move `safe_filename` to `filenames.py` (refactor under existing tests). 2026-10-10 10:14 EDT.
