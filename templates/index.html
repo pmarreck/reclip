@@ -284,6 +284,24 @@
       border: 1.5px solid var(--card-border);
     }
     .card-btn-alt:hover { background: rgba(26,26,24,0.04); border-color: var(--fg); }
+    .prompt-edit-btn { padding: 8px 9px; margin-left: -4px; color: var(--muted); }
+    .prompt-editor {
+      margin-top: 8px; padding: 10px 12px; border: 1.5px solid var(--card-border);
+      border-radius: 8px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .prompt-editor-head { font-size: 0.7rem; color: var(--muted); }
+    .prompt-editor label { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .prompt-editor textarea {
+      width: 100%; box-sizing: border-box; padding: 6px 8px; resize: vertical;
+      border: 1.5px solid var(--card-border); border-radius: 7px;
+      font-family: 'DM Mono', monospace; font-size: 0.68rem; line-height: 1.45;
+      background: var(--card); color: var(--fg);
+    }
+    .prompt-tokens { display: flex; flex-wrap: wrap; gap: 4px; }
+    .prompt-token {
+      font-family: 'DM Mono', monospace; font-size: 0.62rem; padding: 1px 6px;
+      border: 1px solid var(--card-border); border-radius: 5px; color: var(--fg); cursor: help;
+    }
 
     .op-result {
       margin-top: 8px;
@@ -850,6 +868,7 @@
         actionHtml = `<button class="card-dl-btn" onclick="dlCard(${idx})">Download</button>
           <button class="card-dl-btn card-btn-alt" onclick="transcribeCard(${idx})">Transcribe</button>
           <button class="card-dl-btn card-btn-alt" onclick="speakersCard(${idx})" title="Do an extra pass to identify individual speakers when there are more than 1.">Diarize</button>
+          <button class="card-dl-btn card-btn-alt prompt-edit-btn" title="Edit the speaker-naming prompt for this video" onclick="togglePromptEditor(${idx}, 'speakers')">&#9998;</button>
           ${actionButtonsHtml(idx)}
           ${qualityChips}`;
       } else if (c.status === 'downloading') {
@@ -925,6 +944,8 @@
         }
       }
 
+      const promptHtml = promptEditorHtml(idx);
+
       el.innerHTML = `
         <div class="card-thumb">${thumbHtml}</div>
         <div class="card-body">
@@ -932,6 +953,7 @@
           <div class="card-meta">${esc(c.uploader)}${c.duration ? ' · ' + fmtDur(c.duration) : ''}</div>
           <div class="card-actions">${actionHtml}</div>
           ${paramsHtml}
+          ${promptHtml}
           <div class="card-ops" style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">${opsHtml}</div>
           ${renderCacheControls(idx, c)}
         </div>
@@ -1465,8 +1487,107 @@
         const onclick = def.params.length
           ? `toggleActionParams(${idx}, '${esc(def.id)}')`
           : `runAction(${idx}, '${esc(def.id)}', {})`;
-        return `<button class="card-dl-btn card-btn-alt" onclick="${onclick}">${esc(def.name)}</button>`;
+        return `<button class="card-dl-btn card-btn-alt" onclick="${onclick}">${esc(def.name)}</button>`
+          + `<button class="card-dl-btn card-btn-alt prompt-edit-btn" title="Edit the ${esc(def.name)} prompt for this video" onclick="togglePromptEditor(${idx}, '${esc(def.id)}')">&#9998;</button>`;
       }).join('\n          ');
+    }
+
+    // ---- Per-video prompt editor (templates from /api/prompt; edits stay with this video) ----
+    function promptEditorHtml(idx) {
+      const ed = cardData[idx].promptEditor;
+      if (!ed) return '';
+      const def = actionDefs.find(a => a.id === ed.key);
+      const name = def ? def.name : 'Diarize (speaker naming)';
+      if (ed.loading) return `<div class="prompt-editor"><span class="card-status downloading"><span class="spin"></span> Loading prompt...</span></div>`;
+      const tokens = (ed.tokens || []).map(t =>
+        `<span class="prompt-token" title="${esc(t.description)}">{${esc(t.name)}}</span>`).join('');
+      const params = (def?.params || []).map(p => `
+        <input type="text" id="prompt-param-${idx}-${esc(p.name)}" value="${esc(cardData[idx].lastParams?.[p.name] || '')}"
+          placeholder="${esc(p.label || p.name)}" style="padding:5px 10px;border:1.5px solid var(--card-border);border-radius:7px;
+          font-family:'DM Mono',monospace;font-size:0.7rem;width:130px;background:var(--card);color:var(--fg);">`).join('');
+      return `<div class="prompt-editor">
+          <div class="prompt-editor-head">Prompt for <b>${esc(name)}</b>, this video only${ed.overridden ? ' (edited)' : ' (default)'}. Tokens are filled in when it runs:</div>
+          <div class="prompt-tokens">${tokens}</div>
+          <label>System</label>
+          <textarea rows="8" oninput="promptEditorInput(${idx}, 'system', this.value)">${esc(ed.template.system)}</textarea>
+          <label>User</label>
+          <textarea rows="3" oninput="promptEditorInput(${idx}, 'user', this.value)">${esc(ed.template.user)}</textarea>
+          ${ed.error ? `<span class="card-status error">${esc(ed.error)}</span>` : ''}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            ${params}
+            <button class="card-dl-btn" onclick="runPromptEditor(${idx})">Run</button>
+            <button class="card-dl-btn card-btn-alt" onclick="resetPromptEditor(${idx})" ${ed.overridden ? '' : 'disabled'}>Reset to default</button>
+            <button class="card-dl-btn card-btn-alt" onclick="closePromptEditor(${idx})">Cancel</button>
+          </div>
+        </div>`;
+    }
+
+    async function togglePromptEditor(idx, key) {
+      const c = cardData[idx];
+      if (c.promptEditor?.key === key) { closePromptEditor(idx); return; }
+      c.promptEditor = { key, loading: true };
+      renderCard(idx);
+      try {
+        const res = await fetch(`/api/prompt?url=${encodeURIComponent(c.url)}&key=${encodeURIComponent(key)}`);
+        const data = await res.json();
+        if (c.promptEditor?.key !== key) return;
+        c.promptEditor = data.error
+          ? { key, template: { system: '', user: '' }, tokens: [], error: data.error }
+          : { key, template: data.template, tokens: data.tokens, overridden: data.overridden };
+      } catch (err) {
+        c.promptEditor = { key, template: { system: '', user: '' }, tokens: [], error: err.message };
+      }
+      renderCard(idx);
+    }
+
+    function promptEditorInput(idx, field, value) {
+      const ed = cardData[idx].promptEditor;
+      if (ed?.template) ed.template[field] = value;  // no re-render: keep the caret
+    }
+
+    function closePromptEditor(idx) {
+      cardData[idx].promptEditor = null;
+      renderCard(idx);
+    }
+
+    async function resetPromptEditor(idx) {
+      const c = cardData[idx];
+      const ed = c.promptEditor;
+      try {
+        const res = await fetch('/api/prompt', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: c.url, key: ed.key }),
+        });
+        const data = await res.json();
+        c.promptEditor = data.error
+          ? { ...ed, error: data.error }
+          : { key: ed.key, template: data.template, tokens: data.tokens, overridden: data.overridden };
+      } catch (err) {
+        c.promptEditor = { ...ed, error: err.message };
+      }
+      renderCard(idx);
+    }
+
+    function runPromptEditor(idx) {
+      const c = cardData[idx];
+      const ed = c.promptEditor;
+      const prompt = { system: ed.template.system, user: ed.template.user };
+      if (ed.key === 'speakers') {
+        c.promptEditor = null;
+        speakersCard(idx, prompt);
+        return;
+      }
+      const def = actionDefs.find(a => a.id === ed.key);
+      const params = {};
+      for (const p of (def?.params || [])) {
+        const input = document.getElementById(`prompt-param-${idx}-${p.name}`);
+        params[p.name] = input ? input.value.trim() : '';
+        if (p.required && !params[p.name]) { input?.focus(); return; }
+      }
+      c.lastParams = { ...(c.lastParams || {}), ...params };
+      c.promptEditor = null;
+      runAction(idx, ed.key, params, prompt);
     }
 
     function toggleActionParams(idx, actionId) {
@@ -1491,7 +1612,7 @@
       runAction(idx, actionId, params);
     }
 
-    async function runAction(idx, actionId, params) {
+    async function runAction(idx, actionId, params, prompt) {
       const c = cardData[idx];
       _initOps(idx);
       c.ops[actionId] = { status: 'processing', params: params };
@@ -1501,7 +1622,7 @@
         const res = await fetch(`/api/action/${encodeURIComponent(actionId)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: c.url, params: params }),
+          body: JSON.stringify({ url: c.url, params: params, ...(prompt ? { prompt } : {}) }),
         });
         const data = await res.json();
         if (data.error) {
@@ -1525,7 +1646,7 @@
       }
     }
 
-    async function speakersCard(idx) {
+    async function speakersCard(idx, prompt) {
       const c = cardData[idx];
       _initOps(idx);
       c.ops.speakers = { status: 'processing' };
@@ -1535,7 +1656,7 @@
         const res = await fetch('/api/diarize', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: c.url, title: c.title || '' }),
+          body: JSON.stringify({ url: c.url, title: c.title || '', ...(prompt ? { prompt } : {}) }),
         });
         const data = await res.json();
         if (data.error) {

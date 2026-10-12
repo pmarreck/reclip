@@ -12,7 +12,7 @@ def _copy_text_source(template):
 
 
 def _action_source(template):
-	start = template.index("    async function runAction(idx, actionId, params) {")
+	start = template.index("    async function runAction(idx, actionId, params, prompt) {")
 	end = template.index("\n    async function speakersCard", start)
 	return template[start:end]
 
@@ -99,3 +99,36 @@ def test_diarized_action_outputs_are_visibly_labeled():
 	template = TEMPLATE_PATH.read_text()
 	assert "const sourceLabel = opState.filename?.includes('-diarized') ? ' (diarized)' : '';" in template
 	assert "${label}${sourceLabel}" in template
+
+
+def _source_between(template, start_marker, end_marker):
+	start = template.index(start_marker)
+	return template[start:template.index(end_marker, start)]
+
+
+def test_each_prompt_driven_button_has_a_prompt_editor_toggle():
+	template = TEMPLATE_PATH.read_text()
+	buttons = _source_between(template, "    function actionButtonsHtml(idx) {", "\n    function toggleActionParams")
+	assert "togglePromptEditor(${idx}, '${esc(def.id)}')" in buttons
+	assert "onclick=\"togglePromptEditor(${idx}, 'speakers')\"" in template
+
+
+def test_prompt_editor_loads_and_resets_the_per_video_template():
+	template = TEMPLATE_PATH.read_text()
+	toggle = _source_between(template, "    async function togglePromptEditor(idx, key) {", "\n    }\n")
+	assert "fetch(`/api/prompt?url=${encodeURIComponent(c.url)}&key=${encodeURIComponent(key)}`)" in toggle
+	reset = _source_between(template, "    async function resetPromptEditor(idx) {", "\n    }\n")
+	assert "method: 'DELETE'" in reset
+	assert "Reset to default" in template
+	assert "this video only" in template
+
+
+def test_edited_prompt_is_sent_with_the_run_request():
+	template = TEMPLATE_PATH.read_text()
+	assert "async function runAction(idx, actionId, params, prompt) {" in template
+	assert "body: JSON.stringify({ url: c.url, params: params, ...(prompt ? { prompt } : {}) })" in _action_source(template)
+	speakers = _source_between(template, "    async function speakersCard(idx, prompt) {", "\n    function pollOp")
+	assert "...(prompt ? { prompt } : {})" in speakers
+	run = _source_between(template, "    function runPromptEditor(idx) {", "\n    }\n")
+	assert "speakersCard(idx, prompt)" in run
+	assert "runAction(idx, ed.key, params, prompt)" in run

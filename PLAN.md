@@ -12,6 +12,22 @@ maintained_by: agent
       (filenames, playlist resume, playlist snapshot diff) separated from I/O
       so they port cleanly.
 
+## Next: Editable prompts per run (Peter, 2026-10-12)
+Goal: before a summary, translation or diarization (speaker naming) runs, the
+UI shows its prompt for editing. Edits never change the defaults; they are
+kept as metadata on that video. Built-in insertions appear as text tokens
+(e.g. `{language}`, `{transcript}`) substituted at run time.
+- [x] Peter chose: optional ✎ per button; edit reused for that video until
+      Reset; system + user message both editable. 2026-10-12 10:58 EDT.
+- [x] Pure core `prompt_templates.py`: known-token-only fill, unknown-token
+      report, default templates byte-identical to the old prompts. 5906d31.
+- [x] API: GET/DELETE /api/prompt; runs accept `prompt`; per-video
+      `prompt_overrides` + `prompts_used` in cache meta; cached output only
+      served if made by the current template; bad tokens -> 400. 5906d31.
+- [x] UI: ✎ beside Diarize and each action; editor with token legend,
+      System/User, params, Run / Reset to default / Cancel. 11:06 EDT.
+- [ ] Peter to eyeball the editor in the browser (layout not yet seen).
+
 ## Next: Queryable transcript corpus (Peter, 2026-10-11)
 Goal: ~/Code/nde-transcriptions becomes a repository of accounts he can
 compile metadata about or query with AI.
