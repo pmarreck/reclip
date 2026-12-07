@@ -1,6 +1,7 @@
 # Dirtree: Stateful directory trees in the CLI for humans and LLMs. https://github.com/pmarreck/dirtree
 ver=1.2
 annotate=[
+	.push-checks = Existing Nix test target required by the Git push-evidence gate.
 	LOCAL_ENV.md = Tracked record of out-of-repo oMLX app, model, config, and LaunchAgent PATH state.
 	MISTAKES.md = Agent workflow mistakes and concrete prevention lessons accumulated during ReClip development.
 	PLAN.md = Current and recently completed ReClip work with dated verification notes and curiosity checks.

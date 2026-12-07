@@ -17,6 +17,8 @@ maintained_by: agent
       verify AAC/M4A, Opus/WebM, Vorbis/Ogg, MP3, and diarization PCM decoding.
       Activate the GC-rooted runtime and restart the LaunchAgent; the live
       service API is healthy. Completed 2026-12-07 18:13 EST.
+- [x] Register the existing Nix test check with the global Git push-evidence
+      gate; the sandboxed check passes. Completed 2026-12-07 18:15 EST.
 
 ## Someday: rewrite ReClip+ out of Python (Peter, 2026-10-10)
 - [ ] Port ReClip+ to a better language; Peter floated it as his first real

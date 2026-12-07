@@ -1,0 +1,2 @@
+# Existing complete hermetic test check for this Apple Silicon host.
+checks.aarch64-darwin.test
