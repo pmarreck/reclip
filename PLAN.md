@@ -6,6 +6,18 @@ maintained_by: agent
 
 # PLAN
 
+## Completed: Refresh media dependencies (2026-12-07)
+- [x] Record the pinned tool versions and run the baseline suite: 504 passed.
+- [x] Refresh flake inputs: yt-dlp 2026.08.19 -> 2026.11.23, gallery-dl
+      1.32.8 -> 1.32.19, FFmpeg 9.0 -> 9.0.2, Python 3.12.13 -> 3.12.16.
+      Completed 2026-12-07 18:13 EST.
+      Curiosity poke: the running service uses `.service-runtime`, so a
+      lockfile update alone does not activate the new decoder/extractor tools.
+- [x] Run the complete suite (504 passed), build the package/runtime, and
+      verify AAC/M4A, Opus/WebM, Vorbis/Ogg, MP3, and diarization PCM decoding.
+      Activate the GC-rooted runtime and restart the LaunchAgent; the live
+      service API is healthy. Completed 2026-12-07 18:13 EST.
+
 ## Someday: rewrite ReClip+ out of Python (Peter, 2026-10-10)
 - [ ] Port ReClip+ to a better language; Peter floated it as his first real
       Roc project. Keep new Python minimal until then, with pure cores
