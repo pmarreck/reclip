@@ -8,6 +8,7 @@ import json
 import subprocess
 import threading
 import time
+from functools import wraps
 from urllib.parse import urlparse
 from flask import Flask, request, jsonify, send_file, render_template, Response
 
@@ -39,6 +40,15 @@ cache = Cache(cfg["cache_dir"])
 actions_registry = ActionsRegistry()
 
 jobs = {}
+
+
+def _serialize_cached_work(work):
+    """Prevent same-video jobs from clobbering shared audio and transcripts."""
+    @wraps(work)
+    def serialized(url, *args, **kwargs):
+        with cache.work_lock(url):
+            return work(url, *args, **kwargs)
+    return serialized
 
 
 def parse_ytdlp_json(stdout):
@@ -181,9 +191,11 @@ YOUTUBE_AUDIO_EXTRACTOR_ARGS = (
 STT_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 STT_COMPACT_AUDIO_FILENAME = "audio_stt.m4a"
 STT_COMPACT_BITRATE = "32k"
-# Retry when the android client returns a stub (2026-10-10: format 18 claimed
+# Retry when the Android client exposes no formats or returns a stub
+# (2026-10-10: format 18 claimed
 # ~92 MB, delivered 778 KiB with no audio packets; the default client served
-# the full M4A). Audio-only formats are fine here: this is a fallback, so the
+# the full M4A; 2026-12-16: Android exposed only storyboards for 7_qAsnNL1ig).
+# Audio-only formats are fine here: this is a fallback, so the
 # original 403s on the default client cost one failed attempt at worst.
 YOUTUBE_FALLBACK_AUDIO_FORMATS = ("bestaudio[ext=m4a]/bestaudio/18",)
 DIARIZED_SOURCE = "diarized"
@@ -370,6 +382,10 @@ class NoAudioStreamError(RuntimeError):
     """Extraction produced a file without a readable audio stream."""
 
 
+class AudioSourceUnavailableError(RuntimeError):
+    """All source formats failed for the selected yt-dlp player client."""
+
+
 def _inspect_audio_source(url, source_format, extractor_args=None):
     """Resolve a source format and audio codec without transferring media.
 
@@ -489,6 +505,30 @@ def _create_compatibility_mp3(source_path, target_path):
 def _download_audio_from_video_source(
         url, source_template, audio_path, media_duration=None,
         extractor_args=None, source_formats=None):
+    """Recover when YouTube's Android client has no usable audio formats.
+
+    Android was a workaround for audio-stream 403s, but it can now expose only
+    storyboards. Both downloads and transcription retry using yt-dlp's current
+    default clients, which can solve the site's JavaScript challenges.
+    """
+    try:
+        return _download_audio_source_attempt(
+            url, source_template, audio_path, media_duration,
+            extractor_args, source_formats,
+        )
+    except (AudioSourceUnavailableError, NoAudioStreamError, subprocess.TimeoutExpired):
+        if extractor_args is not None or not _youtube_audio_extractor_args(url):
+            raise
+        _log("audio", "Android source unavailable; retrying with yt-dlp default clients")
+        return _download_audio_source_attempt(
+            url, source_template, audio_path, media_duration,
+            (), YOUTUBE_FALLBACK_AUDIO_FORMATS,
+        )
+
+
+def _download_audio_source_attempt(
+        url, source_template, audio_path, media_duration=None,
+        extractor_args=None, source_formats=None):
     """Create an audio artifact from a small progressive video source.
 
     Direct audio and adaptive downloads can receive YouTube 403 responses.
@@ -517,7 +557,7 @@ def _download_audio_from_video_source(
                 break
             last_error = _last_stderr_line(result)
         else:
-            raise RuntimeError(last_error)
+            raise AudioSourceUnavailableError(last_error)
 
         fallback_path = os.path.splitext(audio_path)[0] + ".mp3"
         source_files = [
@@ -596,6 +636,7 @@ def _transcribe_audio(url):
     )
 
 
+@_serialize_cached_work
 def _ensure_audio(url):
     """Ensure a reusable audio artifact exists in cache."""
     existing = _cached_audio_path(url)
@@ -605,18 +646,9 @@ def _ensure_audio(url):
     meta = _fetch_and_cache_metadata(url)
     audio_path = cache.entry_path(url, "audio.m4a")
     source_template = cache.entry_path(url, "audio_source.%(ext)s")
-    try:
-        return _download_audio_from_video_source(
-            url, source_template, audio_path, media_duration=meta.get("duration"),
-        )
-    except NoAudioStreamError:
-        if not _youtube_audio_extractor_args(url):
-            raise
-        _log("audio", "android client served no audio; retrying with the default client")
-        return _download_audio_from_video_source(
-            url, source_template, audio_path, media_duration=meta.get("duration"),
-            extractor_args=(), source_formats=YOUTUBE_FALLBACK_AUDIO_FORMATS,
-        )
+    return _download_audio_from_video_source(
+        url, source_template, audio_path, media_duration=meta.get("duration"),
+    )
 
 
 def _save_transcript(url, raw_text, segments=None):
@@ -656,6 +688,7 @@ def _action_or_builtin(action_id):
     return builtin
 
 
+@_serialize_cached_work
 def _ensure_transcript(url):
     """transcript.txt contents, running download + STT first if missing."""
     text = cache.read_text(url, "transcript.txt")
@@ -829,6 +862,7 @@ def _apply_submitted_prompt(url, key, data):
     return None
 
 
+@_serialize_cached_work
 def _run_action_sync(url, action, params, source_variant=None):
     """Generic LLM action: resolve source text, interpolate {params} into the
     system prompt, run the chat call, cache the output. Returns the text."""
@@ -874,18 +908,17 @@ def _run_action_job(job_id, url, action, params, source_variant=None):
     try:
         source_variant = source_variant or _action_source_variant(url, action)
         out = _run_action_sync(url, action, params, source_variant)
-        job["status"] = "done"
         job["text"] = out
         job["filename"] = _action_output_filename(action, params, source_variant)
+        job["status"] = "done"
     except Exception as e:
-        job["status"] = "error"
         job["error"] = str(e)
+        job["status"] = "error"
         _log("action", "%s: ERROR: %s", action.id, e)
 
 
 def _complete_download_job(job, chosen):
     """Record a local artifact as ready for the shared download endpoint."""
-    job["status"] = "done"
     job["file"] = chosen
     ext = os.path.splitext(chosen)[1]
     title = job.get("title", "").strip()
@@ -894,9 +927,16 @@ def _complete_download_job(job, chosen):
         job["filename"] = f"{safe_title}{ext}" if safe_title else os.path.basename(chosen)
     else:
         job["filename"] = os.path.basename(chosen)
+    # Polling threads may observe the terminal status immediately.
+    job["status"] = "done"
 
 
 def run_download(job_id, url, format_choice, format_id):
+    with cache.work_lock(url):
+        return _run_download(job_id, url, format_choice, format_id)
+
+
+def _run_download(job_id, url, format_choice, format_id):
     job = jobs[job_id]
     out_template = os.path.join(DOWNLOAD_DIR, f"{job_id}.%(ext)s")
 
@@ -945,14 +985,14 @@ def run_download(job_id, url, format_choice, format_id):
                 cmd, cache.read_meta(url).get("duration")
             )
             if result.returncode != 0:
-                job["status"] = "error"
                 job["error"] = _last_stderr_line(result)
+                job["status"] = "error"
                 return
 
         files = glob.glob(os.path.join(DOWNLOAD_DIR, f"{job_id}.*"))
         if not files:
-            job["status"] = "error"
             job["error"] = "Download completed but no file was found"
+            job["status"] = "error"
             return
 
         if format_choice == "audio":
@@ -988,39 +1028,27 @@ def run_download(job_id, url, format_choice, format_id):
         except Exception:
             pass  # Cache failure must not break the download
     except Exception as e:
-        job["status"] = "error"
         job["error"] = str(e)
+        job["status"] = "error"
 
 
 def _run_transcribe(job_id, url):
     job = jobs[job_id]
     _log("transcribe", "start job=%s model=%s url=%s", job_id, cfg["stt_model"], url)
     try:
-        audio_path = _ensure_audio(url)
-        size_mb = os.path.getsize(audio_path) / (1024 * 1024) if os.path.isfile(audio_path) else 0
-        _log("transcribe", "audio ready (%.1f MB), calling STT", size_mb)
         t0 = time.time()
-        result = llm_transcribe(
-            audio_path=audio_path,
-            url=cfg["stt_url"],
-            model=cfg["stt_model"],
-            api_key=cfg["stt_api_key"],
-            prompt=_stt_bias_prompt(_fetch_and_cache_metadata(url),
-                                    cfg["stt_prompt"], cfg["stt_metadata_prompt"]),
-            api_key_hint="RECLIP_STT_API_KEY or RECLIP_API_KEY",
-            word_timestamps=cfg["stt_word_timestamps"],
-        )
-        transcript = _save_transcript(url, result["text"], segments=result.get("segments"))
-        job["status"] = "done"
+        transcript = _ensure_transcript(url)
         job["text"] = transcript
         job["filename"] = "transcript.txt"
+        job["status"] = "done"
         _log("transcribe", "done in %.1fs (%d chars)", time.time() - t0, len(transcript))
     except Exception as e:
-        job["status"] = "error"
         job["error"] = str(e)
+        job["status"] = "error"
         _log("transcribe", "ERROR: %s", e)
 
 
+@_serialize_cached_work
 def _diarize_sync(url):
     """Diarization pipeline, synchronous: transcript segments × speakrs
     speaker turns → merged, speaker-labeled transcript; a best-effort LLM
@@ -1105,12 +1133,12 @@ def _run_diarize(job_id, url):
     try:
         job["progress"] = "diarizing"
         full = _diarize_sync(url)
-        job["status"] = "done"
         job["text"] = full
         job["filename"] = "transcript_diarized.txt"
+        job["status"] = "done"
     except Exception as e:
-        job["status"] = "error"
         job["error"] = str(e)
+        job["status"] = "error"
         _log("diarize", "ERROR: %s", e)
 
 
@@ -2038,9 +2066,9 @@ def _run_speak(job_id, url, source, voice_override):
         tts_filename = _tts_cache_filename(text, cache_key_voice)
 
         if cache.has_file(url, tts_filename):
-            job["status"] = "done"
             job["file"] = cache.entry_path(url, tts_filename)
             job["filename"] = f"{source}.wav"
+            job["status"] = "done"
             _log("speak", "cache hit — returning %s", tts_filename)
             return
 
@@ -2079,13 +2107,13 @@ def _run_speak(job_id, url, source, voice_override):
         except Exception:
             pass  # MP3 is a bonus; WAV is the authoritative format
 
-        job["status"] = "done"
         job["file"] = out_path
         job["filename"] = f"{source}.wav"
+        job["status"] = "done"
         _log("speak", "done in %.1fs", time.time() - t0)
     except Exception as e:
-        job["status"] = "error"
         job["error"] = str(e)
+        job["status"] = "error"
         _log("speak", "ERROR: %s", e)
 
 
@@ -2135,14 +2163,14 @@ def transcribe_url(url):
 
 
 def _cached_diarized(url):
-    """Cached speaker-labelled transcript, if made by the current naming prompt."""
+    """Cached speaker-labeled transcript, if made by the current naming prompt."""
     default = prompt_templates.naming_template()
     return _cached_for_prompt(url, "transcript_diarized.txt",
                               _effective_prompt(url, prompt_templates.SPEAKERS_KEY, default), default)
 
 
 def diarize_url(url):
-    """Return the cached-or-new speaker-labelled transcript from the web pipeline."""
+    """Return the cached-or-new speaker-labeled transcript from the web pipeline."""
     cached = _cached_diarized(url)
     if cached is not None:
         return cached
@@ -2168,7 +2196,7 @@ def _video_description(url):
 
 
 def profile_url(url, text):
-    """Catalogue one transcript for the Markdown corpus (experiencers, Greyson
+    """Catalog one transcript for the Markdown corpus (experiencers, Greyson
     NDE features, tags, topics, summary) with the summarize chat model; the
     parsed profile is cached as profile.json. Raises ValueError on a reply
     without usable JSON, leaving nothing cached so a rerun retries."""

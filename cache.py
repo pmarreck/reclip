@@ -1,6 +1,10 @@
 import hashlib
 import json
 import os
+import tempfile
+import threading
+import weakref
+from contextlib import contextmanager
 import shutil
 import time
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
@@ -43,6 +47,19 @@ def cache_key(url):
 	return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+@contextmanager
+def _atomic_output(path):
+	"""Publish complete cache artifacts by replacing a unique sibling staging file."""
+	fd, staged = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".reclip-")
+	os.close(fd)
+	try:
+		yield staged
+		os.replace(staged, path)
+	finally:
+		if os.path.exists(staged):
+			os.remove(staged)
+
+
 class Cache:
 	"""Filesystem cache keyed by normalized URL hash.
 
@@ -54,7 +71,23 @@ class Cache:
 
 	def __init__(self, cache_dir):
 		self.cache_dir = cache_dir
+		self._metadata_lock = threading.RLock()
+		self._work_locks = weakref.WeakValueDictionary()
 		os.makedirs(cache_dir, exist_ok=True)
+
+	def work_lock(self, url):
+		"""Serialize overlapping work for one normalized URL, allowing other videos.
+
+		Reentrant locks let actions call transcription and audio acquisition while
+		holding the same lock. Idle entries disappear instead of accumulating.
+		"""
+		key = cache_key(url)
+		with self._metadata_lock:
+			lock = self._work_locks.get(key)
+			if lock is None:
+				lock = threading.RLock()
+				self._work_locks[key] = lock
+			return lock
 
 	def _entry_dir(self, url):
 		"""Return (and create) the directory for the given URL's cache entry."""
@@ -83,8 +116,9 @@ class Cache:
 	def write_text(self, url, filename, content, meta=None):
 		"""Write text content to the cache entry for url."""
 		path = self.entry_path(url, filename)
-		with open(path, "w", encoding="utf-8") as f:
-			f.write(content)
+		with _atomic_output(path) as staged:
+			with open(staged, "w", encoding="utf-8") as f:
+				f.write(content)
 		if meta:
 			self._write_meta(url, meta)
 		self._touch_access(url)
@@ -92,7 +126,8 @@ class Cache:
 	def write_file(self, url, filename, src_path):
 		"""Copy a file into the cache entry directory."""
 		dst = self.entry_path(url, filename)
-		shutil.copy2(src_path, dst)
+		with _atomic_output(dst) as staged:
+			shutil.copy2(src_path, staged)
 		self._touch_access(url)
 
 	def read_meta(self, url):
@@ -105,26 +140,18 @@ class Cache:
 
 	def _write_meta(self, url, meta):
 		"""Merge provided metadata dict into meta.json, setting last_accessed."""
-		path = self.entry_path(url, "meta.json")
-		existing = {}
-		if os.path.isfile(path):
-			with open(path, "r", encoding="utf-8") as f:
-				existing = json.load(f)
-		existing.update(meta)
-		existing["last_accessed"] = time.time()
-		with open(path, "w", encoding="utf-8") as f:
-			json.dump(existing, f)
+		with self._metadata_lock:
+			path = self.entry_path(url, "meta.json")
+			existing = self.read_meta(url)
+			existing.update(meta)
+			existing["last_accessed"] = time.time()
+			with _atomic_output(path) as staged:
+				with open(staged, "w", encoding="utf-8") as f:
+					json.dump(existing, f)
 
 	def _touch_access(self, url):
 		"""Update last_accessed in meta.json without altering other fields."""
-		path = self.entry_path(url, "meta.json")
-		meta = {}
-		if os.path.isfile(path):
-			with open(path, "r", encoding="utf-8") as f:
-				meta = json.load(f)
-		meta["last_accessed"] = time.time()
-		with open(path, "w", encoding="utf-8") as f:
-			json.dump(meta, f)
+		self._write_meta(url, {})
 
 	def _total_size_bytes(self):
 		"""Walk the cache directory and sum all file sizes in bytes."""

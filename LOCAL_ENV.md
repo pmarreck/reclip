@@ -47,6 +47,21 @@ that was previously patched/overridden locally:
 
 ### LaunchAgent PATH
 
+Latest check, 2026-12-16: oMLX is now owned by its Login Item/LaunchServices
+job, rather than the older LaunchAgent described below. After this morning's
+startup it still inherited only `/usr/bin:/bin:/usr/sbin:/sbin`, even though
+`launchctl getenv PATH` included the working Nix system profile. The app and
+its server were stopped, then relaunched with the configured environment:
+
+```sh
+open -g --env "PATH=$(launchctl getenv PATH)" -a /Applications/oMLX.app
+```
+
+The previous instance must exit first: `open` cannot change a running app's
+environment. This restores the current instance; the reboot/startup ordering
+item in `PLAN.md` still needs a permanent fix. ReClip's own runtime was
+healthy throughout.
+
 On 2026-08-27, `~/Library/LaunchAgents/com.omlx.app.plist` was changed to run
 `/Applications/oMLX.app/Contents/MacOS/oMLX` directly and give it this PATH:
 

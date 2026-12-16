@@ -80,6 +80,7 @@
         devShells.default = pkgs.mkShell {
           buildInputs = [
             pythonEnv
+            pkgs.nodejs # Browser polling tests only; not part of the service runtime.
             pkgs.ffmpeg
             yt-dlp
             pkgs.gallery-dl
@@ -99,7 +100,7 @@
           name = "reclip-test";
           src = ./.;
 
-          nativeBuildInputs = [ pythonEnv ];
+          nativeBuildInputs = [ pythonEnv pkgs.nodejs ];
 
           dontBuild = true;
 

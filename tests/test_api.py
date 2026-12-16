@@ -2532,6 +2532,48 @@ class TestYoutubeStubFallback:
 
     URL = "https://www.youtube.com/watch?v=stubbed"
 
+    @pytest.mark.parametrize("workflow", ["transcription", "audio_download"])
+    @pytest.mark.parametrize("failure", ["unavailable_format", "probe_timeout"])
+    def test_unavailable_android_formats_retry_default_client(
+            self, workflow, failure, tmp_cache, monkeypatch):
+        import app
+
+        url = "https://www.youtube.com/watch?v=7_qAsnNL1ig"
+        calls = []
+        monkeypatch.setattr(app, "_fetch_and_cache_metadata", lambda u: {})
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[0] == "yt-dlp":
+                if "youtube:player_client=android" in cmd:
+                    if failure == "probe_timeout":
+                        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+                    return subprocess.CompletedProcess(
+                        cmd, 1, "", "ERROR: Requested format is not available"
+                    )
+                if "--simulate" in cmd:
+                    return subprocess.CompletedProcess(
+                        cmd, 0, json.dumps({"acodec": "mp4a.40.2"}), ""
+                    )
+                output = cmd[cmd.index("-o") + 1].replace("%(ext)s", "m4a")
+            else:
+                output = cmd[-2]
+            with open(output, "wb") as f:
+                f.write(b"complete audio")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        if workflow == "transcription":
+            assert os.path.isfile(app._ensure_audio(url))
+        else:
+            app.jobs["formatretry"] = {"status": "downloading", "url": url}
+            app.run_download("formatretry", url, "audio", None)
+            assert app.jobs["formatretry"]["status"] == "done"
+
+        payloads = [c for c in calls if c[0] == "yt-dlp" and "--simulate" not in c]
+        assert len(payloads) == 1
+        assert "--extractor-args" not in payloads[0]
+
     def _mock(self, monkeypatch, default_client_works=True):
         import app
         downloads = []
@@ -2590,7 +2632,7 @@ class TestYoutubeStubFallback:
 
 
 class TestTranscriptProfile:
-    """profile_url: one LLM call per video that catalogues the account
+    """profile_url: one LLM call per video that catalogs the account
     (experiencers, Greyson features, tags) for the Markdown corpus."""
 
     REPLY = '{"experiencers": ["Bri Lafferty"], "kind": "interview", "greyson": ["out-of-body"]}'

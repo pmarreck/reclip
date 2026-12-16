@@ -6,6 +6,32 @@ maintained_by: agent
 
 # PLAN
 
+## Completed: YouTube format fallback and concurrent requests (2026-12-16)
+- [x] Reproduce Android-client format unavailability with a persistent test;
+      share the default-client retry between audio downloads and text actions.
+      Curiosity poke: storyboard-only results must not become cached audio.
+      Completed 2026-12-16 16:53 EST: unavailable formats and metadata-probe
+      timeouts retry the default client; the supplied video's audio was
+      downloaded successfully and validated with ffprobe.
+- [x] Coordinate same-video work and publish cache files/metadata atomically.
+      Curiosity poke: different videos must still proceed concurrently, and
+      nested transcription/diarization calls must not deadlock.
+      Completed 2026-12-16 16:53 EST: deterministic thread tests cover shared
+      acquisition, independent videos, atomic publication, and responsive HTTP
+      requests while two background actions remain busy.
+- [x] Replace per-job browser streams with tested short status polling.
+      Curiosity poke: asynchronous TTS completion must stop polling too, and
+      temporary network failures must not abandon a running background job.
+      Completed 2026-12-16 16:53 EST: Node tests exercise ten jobs, retries,
+      async completion, and cancellation. Full suite: 521 passed; package and
+      sandboxed Nix test check passed; rendered JavaScript parses cleanly.
+- [x] Run the complete suite and builds, verify the supplied video through
+      the live workflows, and restart the service. Completed 2026-12-16
+      17:00 EST: live 192 kbps MP3 and a 2,767-character summary succeeded;
+      ten status monitors completed and the API stayed responsive. Restored
+      oMLX's ffmpeg PATH for this instance. Browser automation unavailable;
+      JavaScript behavior, rendered syntax, and live HTTP requests verified.
+
 ## Completed: Refresh media dependencies (2026-12-07)
 - [x] Record the pinned tool versions and run the baseline suite: 504 passed.
 - [x] Refresh flake inputs: yt-dlp 2026.08.19 -> 2026.11.23, gallery-dl
@@ -128,6 +154,9 @@ compile metadata about or query with AI.
 - [ ] Peter reboots; then verify oMLX's LaunchServices job PATH, a single
       instance on :8000, and an M4A probe. Curiosity poke: no GUI app should
       depend on Apple's `/usr/bin` tools winning.
+      2026-12-16: the Login Item still started with the bare system PATH.
+      Restored the current instance with `open --env PATH=...`; persistent
+      startup ordering remains unresolved (see `LOCAL_ENV.md`).
 - [x] Service plist hygiene (Peter chose live source): `packages.runtime`
       buildEnv realized to `.service-runtime` (indirect GC root) by
       `install()` before teardown; plist names runtime python + live app.py,

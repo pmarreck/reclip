@@ -615,6 +615,7 @@
     </div>
   </div>
 
+  <script src="{{ url_for('static', filename='job_status.js') }}"></script>
   <script>
     let currentFormat = 'video';
     let cardData = [];
@@ -1173,40 +1174,15 @@
 
     function pollCard(idx) {
       const c = cardData[idx];
-      if (typeof EventSource !== 'undefined') {
-        const es = new EventSource(`/api/stream/${c.jobId}`);
-        es.onmessage = (e) => {
-          const data = JSON.parse(e.data);
-          if (data.status === 'done') {
-            es.close();
-            c.status = 'done';
-            c.filename = data.filename;
-            renderCard(idx);
-            saveCard(idx);
-          } else if (data.status === 'error' || data.error) {
-            es.close();
-            c.status = 'error';
-            c.error = data.error;
-            renderCard(idx);
-          }
-        };
-        es.onerror = () => {
-          es.close();
-          c.status = 'error';
-          c.error = 'Lost connection to server';
-          renderCard(idx);
-        };
-      } else {
-        _pollFallback(`/api/status/${c.jobId}`, 1000, (data) => {
-          if (data.status === 'done') {
-            c.status = 'done'; c.filename = data.filename;
-            renderCard(idx); saveCard(idx); return true;
-          } else if (data.status === 'error') {
-            c.status = 'error'; c.error = data.error;
-            renderCard(idx); return true;
-          }
-        }, () => { c.status = 'error'; c.error = 'Lost connection'; renderCard(idx); });
-      }
+      watchJob(c.jobId, (data) => {
+        if (data.status === 'done') {
+          c.status = 'done'; c.filename = data.filename;
+          renderCard(idx); saveCard(idx); return true;
+        } else if (data.status === 'error' || data.error) {
+          c.status = 'error'; c.error = data.error;
+          renderCard(idx); return true;
+        }
+      }, () => { c.status = 'error'; c.error = 'Lost connection'; renderCard(idx); });
     }
 
     function saveCard(idx) {
@@ -1349,52 +1325,26 @@
       const op = c.ops?.[opKey];
       if (!op) return;
 
-      if (typeof EventSource !== 'undefined') {
-        const es = new EventSource(`/api/stream/${jobId}`);
-        es.onmessage = async (e) => {
-          const data = JSON.parse(e.data);
-          if (data.status === 'done') {
-            es.close();
-            // Fetch the audio file
-            const res = await fetch(`/api/file/${jobId}`);
-            const blob = await res.blob();
-            op.audioUrl = URL.createObjectURL(blob);
-            op.audioLoading = false;
-            renderCard(idx);
-          } else if (data.status === 'error' || data.error) {
-            es.close();
-            op.audioLoading = false;
-            op.audioError = data.error || 'Speech generation failed';
-            renderCard(idx);
-          }
-        };
-        es.onerror = () => {
-          es.close();
+      watchJob(jobId, async (data) => {
+        if (data.status === 'done') {
+          const res = await fetch(`/api/file/${jobId}`);
+          if (!res.ok) throw new Error(`Speech download: HTTP ${res.status}`);
+          const blob = await res.blob();
+          op.audioUrl = URL.createObjectURL(blob);
           op.audioLoading = false;
-          op.audioError = op.audioError || 'Lost connection to TTS job';
           renderCard(idx);
-        };
-      } else {
-        _pollFallback(`/api/status/${jobId}`, 2000, async (data) => {
-          if (data.status === 'done') {
-            const res = await fetch(`/api/file/${jobId}`);
-            const blob = await res.blob();
-            op.audioUrl = URL.createObjectURL(blob);
-            op.audioLoading = false;
-            renderCard(idx);
-            return true;
-          } else if (data.status === 'error') {
-            op.audioLoading = false;
-            op.audioError = data.error || 'Speech generation failed';
-            renderCard(idx);
-            return true;
-          }
-        }, () => {
+          return true;
+        } else if (data.status === 'error' || data.error) {
           op.audioLoading = false;
-          op.audioError = op.audioError || 'Lost connection to TTS job';
+          op.audioError = data.error || 'Speech generation failed';
           renderCard(idx);
-        });
-      }
+          return true;
+        }
+      }, () => {
+        op.audioLoading = false;
+        op.audioError = op.audioError || 'Lost connection to TTS job';
+        renderCard(idx);
+      });
     }
 
     async function downloadAudio(idx, opKey, format) {
@@ -1679,46 +1629,15 @@
 
     function pollOp(idx, opKey, jobId) {
       const c = cardData[idx];
-      if (typeof EventSource !== 'undefined') {
-        const es = new EventSource(`/api/stream/${jobId}`);
-        es.onmessage = (e) => {
-          const data = JSON.parse(e.data);
-          if (data.status === 'done') {
-            es.close();
-            c.ops[opKey] = { status: 'done', text: data.text, jobId, filename: data.filename };
-            renderCard(idx);
-          } else if (data.status === 'error' || data.error) {
-            es.close();
-            c.ops[opKey] = { status: 'error', error: data.error };
-            renderCard(idx);
-          }
-        };
-        es.onerror = () => {
-          es.close();
-          c.ops[opKey] = { status: 'error', error: 'Lost connection' };
-          renderCard(idx);
-        };
-      } else {
-        _pollFallback(`/api/status/${jobId}`, 2000, (data) => {
-          if (data.status === 'done') {
-            c.ops[opKey] = { status: 'done', text: data.text, jobId, filename: data.filename };
-            renderCard(idx); return true;
-          } else if (data.status === 'error') {
-            c.ops[opKey] = { status: 'error', error: data.error };
-            renderCard(idx); return true;
-          }
-        }, () => { c.ops[opKey] = { status: 'error', error: 'Lost connection' }; renderCard(idx); });
-      }
-    }
-
-    function _pollFallback(url, startDelay, onData, onError) {
-      let delay = startDelay;
-      function tick() {
-        fetch(url).then(r => r.json()).then(data => {
-          if (!onData(data)) { delay = Math.min(delay * 1.5, 30000); setTimeout(tick, delay); }
-        }).catch(onError);
-      }
-      setTimeout(tick, delay);
+      watchJob(jobId, (data) => {
+        if (data.status === 'done') {
+          c.ops[opKey] = { status: 'done', text: data.text, jobId, filename: data.filename };
+          renderCard(idx); return true;
+        } else if (data.status === 'error' || data.error) {
+          c.ops[opKey] = { status: 'error', error: data.error };
+          renderCard(idx); return true;
+        }
+      }, () => { c.ops[opKey] = { status: 'error', error: 'Lost connection' }; renderCard(idx); });
     }
 
     function saveText(idx, opKey) {

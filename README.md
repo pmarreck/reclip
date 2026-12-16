@@ -306,6 +306,12 @@ stays loopback-gated, but that does not make the media API multi-user safe.
 6. Results appear inline — expand, read, and save as needed
 7. For playlists, use batch buttons: **Download All**, **Transcribe All**, **Summarize All**
 
+Operations on different videos can run concurrently in the existing service.
+Operations sharing a video coordinate access to its audio and transcript so
+they can reuse completed work without overwriting each other's cache files.
+The browser tracks jobs with short status requests; no proxy or external job
+queue is required. Inference throughput still depends on your model server.
+
 ## Cache
 
 The cache stores downloaded audio, video, transcripts, summaries, and

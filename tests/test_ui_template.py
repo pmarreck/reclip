@@ -5,6 +5,13 @@ from pathlib import Path
 TEMPLATE_PATH = Path(__file__).parents[1] / "templates" / "index.html"
 
 
+def test_jobs_use_short_status_requests_instead_of_per_job_streams():
+	template = TEMPLATE_PATH.read_text()
+	assert "new EventSource(" not in template
+	assert "filename='job_status.js'" in template
+	assert template.count("watchJob(") == 3
+
+
 def _copy_text_source(template):
 	start = template.index("    async function copyText(idx, opKey) {")
 	end = template.index("\n    function _opToSource", start)
