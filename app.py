@@ -30,6 +30,11 @@ from speakers import (
     parse_naming_response, apply_names,
 )
 from paragraphize import paragraphize_transcript
+from media_formats import (
+    AUDIO_CACHE_FILENAMES, VIDEO_CACHE_FILENAMES, VIDEO_EXTENSIONS as NATIVE_VIDEO_EXTENSIONS,
+    audio_container,
+)
+from transcription_chunks import transcribe_preserving_audio
 
 app = Flask(__name__)
 DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "downloads")
@@ -164,9 +169,7 @@ AUDIO_SOURCE_FORMAT = AUDIO_SOURCE_FORMATS[0]
 # Some extractors, notably RedGifs, expose dimensioned MP4s while reporting
 # both codecs as unknown. Preserve the preferred known-codec choices, then let
 # yt-dlp select its best format when those metadata filters cannot match.
-VIDEO_DOWNLOAD_FORMAT = f"{AUDIO_SOURCE_FORMATS[1]}/best"
-AUDIO_DOWNLOAD_CACHE_FILENAME = "audio-192k.mp3"
-AUDIO_CACHE_FILENAMES = ("audio.m4a", "audio.mp3", AUDIO_DOWNLOAD_CACHE_FILENAME)
+VIDEO_DOWNLOAD_FORMAT = "best[acodec!=none][vcodec!=none]/bestvideo+bestaudio/best"
 AUDIO_PROBE_TIMEOUT_SECONDS = 10
 AUDIO_EXTRACTION_TIMEOUT_SECONDS = 600
 MIN_MEDIA_DOWNLOAD_TIMEOUT_SECONDS = 30 * 60
@@ -175,9 +178,7 @@ MEDIA_DOWNLOAD_TIMEOUT_MULTIPLIER = 3
 UNKNOWN_MEDIA_DOWNLOAD_TIMEOUT_SECONDS = (
     MAX_SUPPORTED_MEDIA_DURATION_SECONDS * MEDIA_DOWNLOAD_TIMEOUT_MULTIPLIER
 )
-M4A_COPY_CODEC_PREFIXES = ("aac", "mp4a")
-M4A_COPY_CODECS = frozenset({"alac"})
-VIDEO_EXTENSIONS = frozenset({"3gp", "flv", "m4v", "mkv", "mov", "mp4", "webm"})
+VIDEO_EXTENSIONS = frozenset(NATIVE_VIDEO_EXTENSIONS)
 # As of 2026-08, YouTube's default Android-VR client can reject otherwise
 # available speech media with a 403 or require a PO token. The regular Android
 # client still provides a cookie-free progressive stream for this workflow.
@@ -189,8 +190,6 @@ YOUTUBE_AUDIO_EXTRACTOR_ARGS = (
 )
 # oMLX's /v1/audio/transcriptions rejects larger uploads with HTTP 413.
 STT_MAX_UPLOAD_BYTES = 100 * 1024 * 1024
-STT_COMPACT_AUDIO_FILENAME = "audio_stt.m4a"
-STT_COMPACT_BITRATE = "32k"
 # Retry when the Android client exposes no formats or returns a stub
 # (2026-10-10: format 18 claimed
 # ~92 MB, delivered 778 KiB with no audio packets; the default client served
@@ -389,9 +388,8 @@ class AudioSourceUnavailableError(RuntimeError):
 def _inspect_audio_source(url, source_format, extractor_args=None):
     """Resolve a source format and audio codec without transferring media.
 
-    This metadata-only yt-dlp pass lets the extraction stage avoid a known-bad
-    M4A stream copy. Extractors that omit codec fields return ``None`` so the
-    proven ffmpeg copy-then-transcode fallback remains authoritative.
+    Metadata selects a compatible stream-copy container without sample downloads.
+    Missing codec fields defer to FFmpeg, never to a lossy encoder (see RULES.md).
     """
     cmd = [
         "yt-dlp", "--no-playlist", "--simulate", "-j",
@@ -408,59 +406,34 @@ def _inspect_audio_source(url, source_format, extractor_args=None):
     return _audio_codec_from_metadata(info)
 
 
-def _codec_can_copy_to_m4a(codec):
-    """Classify known codecs for lossless M4A remux; unknown stays undecided."""
-    codec = _normalized_codec(codec)
-    if codec is None:
-        return None
-    return codec in M4A_COPY_CODECS or codec.startswith(M4A_COPY_CODEC_PREFIXES)
-
-
 def _extract_audio_track(source_path, preferred_path, audio_codec=None):
-    """Extract audio without quality loss, transcoding only as a fallback.
+    """Preserve encoded audio packets; change containers only with stream copy.
 
-    YouTube's progressive MP4 normally contains AAC, which can be copied into
-    M4A without decoding and re-encoding. Stream copy is faster and preserves
-    the exact source quality. Metadata-known incompatible codecs skip directly
-    to MP3; unknown codecs still try stream copy because extractors such as
-    RedGifs can report ``none`` for a valid AAC-bearing MP4.
+    Codec/container incompatibility is never permission to use a lossy encoder.
+    Matroska audio is a final stream-copy fallback for unusual codec metadata.
     """
-    fallback_path = os.path.splitext(preferred_path)[0] + ".mp3"
-    preferred_partial = _partial_audio_path(preferred_path)
-    fallback_partial = _partial_audio_path(fallback_path)
-    _remove_incomplete_file(preferred_partial)
-    _remove_incomplete_file(fallback_partial)
-    if _codec_can_copy_to_m4a(audio_codec) is not False:
+    root = os.path.splitext(preferred_path)[0]
+    extension = audio_container(audio_codec, source_path)
+    targets = list(dict.fromkeys([f"{root}.{extension}", f"{root}.mka"]))
+    last_error = "Downloaded media has no readable audio stream"
+    for target in targets:
+        partial = _partial_audio_path(target)
+        _remove_incomplete_file(partial)
         copy_cmd = [
             "ffmpeg", "-i", source_path, "-map", "0:a:0", "-vn", "-c:a", "copy",
-            preferred_partial, "-y",
+            partial, "-y",
         ]
-        result = _run_audio_extraction(copy_cmd, preferred_partial)
-        if (result.returncode == 0 and os.path.isfile(preferred_partial)
-                and _audio_file_is_valid(preferred_partial)):
-            os.replace(preferred_partial, preferred_path)
-            return preferred_path
-
-    _remove_incomplete_file(preferred_partial)
-    transcode_cmd = [
-        "ffmpeg", "-i", source_path, "-map", "0:a:0", "-vn",
-        "-acodec", "libmp3lame", "-q:a", "2", fallback_partial, "-y",
-    ]
-    result = _run_audio_extraction(transcode_cmd, fallback_partial)
-    if result.returncode != 0:
-        _remove_incomplete_file(fallback_partial)
-        raise RuntimeError(_last_stderr_line(result))
-    if not os.path.isfile(fallback_partial):
-        raise RuntimeError("Audio extraction completed but no audio file was found")
-    if not _audio_file_is_valid(fallback_partial):
-        _remove_incomplete_file(fallback_partial)
-        raise NoAudioStreamError(
-            "Downloaded media has no readable audio stream (the source may have "
-            "served an incomplete or video-only file); retry later"
-        )
-    os.replace(fallback_partial, fallback_path)
-    _remove_incomplete_file(preferred_path)
-    return fallback_path
+        result = _run_audio_extraction(copy_cmd, partial)
+        if (result.returncode == 0 and os.path.isfile(partial)
+                and _audio_file_is_valid(partial)):
+            os.replace(partial, target)
+            return target
+        if result.returncode != 0:
+            last_error = _last_stderr_line(result)
+        _remove_incomplete_file(partial)
+    raise NoAudioStreamError(
+        f"Downloaded media has no readable audio stream that can be preserved: {last_error}"
+    )
 
 
 def _cached_download_artifact(url, format_choice):
@@ -471,35 +444,11 @@ def _cached_download_artifact(url, format_choice):
     platform URL expires or its anti-bot policy changes.
     """
     if format_choice == "video":
-        path = cache.entry_path(url, "video.mp4")
-        return path if os.path.isfile(path) else None
+        return next((cache.entry_path(url, filename) for filename in VIDEO_CACHE_FILENAMES
+                     if cache.has_file(url, filename)), None)
     if format_choice == "audio":
-        path = cache.entry_path(url, AUDIO_DOWNLOAD_CACHE_FILENAME)
-        if os.path.isfile(path) and _audio_file_is_valid(path):
-            return path
+        return _cached_audio_path(url)
     return None
-
-
-def _create_compatibility_mp3(source_path, target_path):
-    """Publish a 192 kbps CBR MP3 while retaining the higher-quality source.
-
-    Internal M4A remains the transcription source. The separate MP3 is the
-    compatibility artifact offered to browsers and external audio players.
-    """
-    partial_path = _partial_audio_path(target_path)
-    _remove_incomplete_file(partial_path)
-    cmd = [
-        "ffmpeg", "-i", source_path, "-map", "0:a:0", "-vn",
-        "-c:a", "libmp3lame", "-b:a", "192k", partial_path, "-y",
-    ]
-    result = _run_audio_extraction(cmd, partial_path)
-    if result.returncode != 0:
-        _remove_incomplete_file(partial_path)
-        raise RuntimeError(_last_stderr_line(result))
-    if not os.path.isfile(partial_path):
-        raise RuntimeError("MP3 conversion completed but no audio file was found")
-    os.replace(partial_path, target_path)
-    return target_path
 
 
 def _download_audio_from_video_source(
@@ -550,7 +499,7 @@ def _download_audio_source_attempt(
             cmd = [
                 "yt-dlp", "--no-playlist", "--no-part",
                 *extractor_args,
-                "-f", source_format, "--merge-output-format", "mp4", "-o", source_template, url,
+                "-f", source_format, "-o", source_template, url,
             ]
             result = _run_media_download(cmd, media_duration)
             if result.returncode == 0:
@@ -588,52 +537,20 @@ def _stt_bias_prompt(meta, explicit_prompt, enabled):
     return combined[:STT_BIAS_PROMPT_MAX_CHARS]
 
 
-def _stt_upload_path(url, audio_path):
-    """Audio file to send to the STT endpoint, within its upload cap.
-
-    oMLX answers 413 above STT_MAX_UPLOAD_BYTES. Oversized audio gets a cached
-    16 kHz mono AAC sibling: Whisper resamples to 16 kHz mono internally, so
-    the transcript is unaffected, and 32 kbps fits six hours in ~86 MB.
-    """
-    if os.path.getsize(audio_path) <= STT_MAX_UPLOAD_BYTES:
-        return audio_path
-    compact_path = cache.entry_path(url, STT_COMPACT_AUDIO_FILENAME)
-    if os.path.isfile(compact_path) and os.path.getsize(compact_path) <= STT_MAX_UPLOAD_BYTES:
-        return compact_path
-    partial_path = _partial_audio_path(compact_path)
-    _remove_incomplete_file(partial_path)
-    cmd = [
-        "ffmpeg", "-i", audio_path, "-map", "0:a:0", "-vn",
-        "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", STT_COMPACT_BITRATE,
-        partial_path, "-y",
-    ]
-    result = _run_audio_extraction(cmd, partial_path)
-    if result.returncode != 0 or not os.path.isfile(partial_path):
-        _remove_incomplete_file(partial_path)
-        raise RuntimeError(_last_stderr_line(result))
-    if os.path.getsize(partial_path) > STT_MAX_UPLOAD_BYTES:
-        _remove_incomplete_file(partial_path)
-        raise RuntimeError(
-            "Audio is too long for the speech-to-text upload limit even at "
-            f"{STT_COMPACT_BITRATE} mono ({STT_MAX_UPLOAD_BYTES} bytes)"
-        )
-    os.replace(partial_path, compact_path)
-    return compact_path
-
-
 def _transcribe_audio(url):
-    """Download (or reuse) audio and run STT on an upload-sized copy."""
-    audio_path = _stt_upload_path(url, _ensure_audio(url))
-    return llm_transcribe(
-        audio_path=audio_path,
+    """Use original audio for STT, stream-copying chunks only for upload limits."""
+    audio_path = _ensure_audio(url)
+    prompt = _stt_bias_prompt(_fetch_and_cache_metadata(url),
+                             cfg["stt_prompt"], cfg["stt_metadata_prompt"])
+    return transcribe_preserving_audio(audio_path, lambda path: llm_transcribe(
+        audio_path=path,
         url=cfg["stt_url"],
         model=cfg["stt_model"],
         api_key=cfg["stt_api_key"],
-        prompt=_stt_bias_prompt(_fetch_and_cache_metadata(url),
-                                cfg["stt_prompt"], cfg["stt_metadata_prompt"]),
+        prompt=prompt,
         api_key_hint="RECLIP_STT_API_KEY or RECLIP_API_KEY",
         word_timestamps=cfg["stt_word_timestamps"],
-    )
+    ), max_bytes=STT_MAX_UPLOAD_BYTES)
 
 
 @_serialize_cached_work
@@ -921,6 +838,7 @@ def _complete_download_job(job, chosen):
     """Record a local artifact as ready for the shared download endpoint."""
     job["file"] = chosen
     ext = os.path.splitext(chosen)[1]
+    job["media_format"] = ext.lstrip(".").lower()
     title = job.get("title", "").strip()
     if title:
         safe_title = "".join(c for c in title if c not in r'\/:*?"<>|').strip()[:100].strip()
@@ -951,22 +869,18 @@ def _run_download(job_id, url, format_choice, format_id):
             internal_audio = _cached_audio_path(url)
             if internal_audio is None:
                 # Keep transient video sources under a separate basename:
-                # cleanup must never match the final user-facing MP3.
+                # cleanup must never match the final native audio artifact.
                 source_template = os.path.join(DOWNLOAD_DIR, f"{job_id}.source.%(ext)s")
                 internal_audio = _download_audio_from_video_source(
                     url, source_template, os.path.join(DOWNLOAD_DIR, f"{job_id}.m4a"),
                     media_duration=cache.read_meta(url).get("duration"),
                 )
                 try:
-                    internal_name = (
-                        "audio.m4a" if internal_audio.endswith(".m4a") else "audio.mp3"
-                    )
+                    internal_name = "audio" + os.path.splitext(internal_audio)[1]
                     cache.write_file(url, internal_name, internal_audio)
                 except Exception:
                     pass
-            audio_output = _create_compatibility_mp3(
-                internal_audio, os.path.join(DOWNLOAD_DIR, f"{job_id}.mp3")
-            )
+            audio_output = internal_audio
         else:
             cmd = ["yt-dlp", "--no-playlist", "-o", out_template]
             if format_id:
@@ -975,10 +889,9 @@ def _run_download(job_id, url, format_choice, format_id):
                 # before allowing yt-dlp's broad best-format fallback.
                 cmd += [
                     "-f", f"{format_id}+bestaudio/{format_id}/best",
-                    "--merge-output-format", "mp4",
                 ]
             else:
-                cmd += ["-f", VIDEO_DOWNLOAD_FORMAT, "--merge-output-format", "mp4"]
+                cmd += ["-f", VIDEO_DOWNLOAD_FORMAT]
             cmd.append(url)
 
             result = _run_media_download(
@@ -998,8 +911,14 @@ def _run_download(job_id, url, format_choice, format_id):
         if format_choice == "audio":
             chosen = audio_output
         else:
-            target = [f for f in files if f.endswith(".mp4")]
-            chosen = target[0] if target else files[0]
+            # Only yt-dlp's final basename is publishable; .fNNN streams and
+            # .part files can remain after an adaptive merge or retry.
+            target = [path for path in files
+                      if os.path.basename(path) == f"{job_id}{os.path.splitext(path)[1]}"
+                      and os.path.splitext(path)[1].lstrip(".").lower() in VIDEO_EXTENSIONS]
+            if not target:
+                raise RuntimeError("Download completed but no merged video file was found")
+            chosen = target[0]
 
         for f in files:
             if f != chosen:
@@ -1013,9 +932,9 @@ def _run_download(job_id, url, format_choice, format_id):
         # Cache the downloaded file (best-effort — failures must not break the download)
         try:
             if format_choice == "audio":
-                cache.write_file(url, AUDIO_DOWNLOAD_CACHE_FILENAME, chosen)
+                cache.write_file(url, "audio" + os.path.splitext(chosen)[1], chosen)
             else:
-                cache.write_file(url, "video.mp4", chosen)
+                cache.write_file(url, "video" + os.path.splitext(chosen)[1], chosen)
                 # Also extract and cache audio for future transcription use
                 if not _cached_audio_path(url):
                     _extract_audio_track(chosen, cache.entry_path(url, "audio.m4a"))
@@ -1379,6 +1298,7 @@ def check_status(job_id):
         "status": job["status"],
         "error": job.get("error"),
         "filename": job.get("filename"),
+        "media_format": job.get("media_format"),
         "type": job.get("type", "media"),
         "text": job.get("text"),
     })
@@ -1402,6 +1322,7 @@ def stream_status(job_id):
                     "type": job.get("type", "media"),
                     "error": job.get("error"),
                     "filename": job.get("filename"),
+                    "media_format": job.get("media_format"),
                     "text": job.get("text"),
                 }
                 yield f"data: {json.dumps(payload)}\n\n"
@@ -2096,17 +2017,6 @@ def _run_speak(job_id, url, source, voice_override):
         out_path = cache.entry_path(url, tts_filename)
         _concat_wavs(chunk_wavs, out_path)
 
-        # Also produce an MP3 for compact downloads
-        mp3_path = out_path.replace(".wav", ".mp3")
-        try:
-            subprocess.run(
-                ["ffmpeg", "-y", "-i", out_path, "-codec:a", "libmp3lame",
-                 "-qscale:a", "4", mp3_path],
-                capture_output=True, timeout=60,
-            )
-        except Exception:
-            pass  # MP3 is a bonus; WAV is the authoritative format
-
         job["file"] = out_path
         job["filename"] = f"{source}.wav"
         job["status"] = "done"
@@ -2233,15 +2143,9 @@ def action_url(url, action_id, params=None):
 
 def speak_url(url, source="summary", voice_override="", output_format="wav"):
     """Synthesize a cached text artifact with the web TTS pipeline synchronously."""
-    if output_format not in ("wav", "mp3"):
-        raise RuntimeError("format must be 'wav' or 'mp3'")
-    result = _run_media_job_sync(_run_speak, url, source, voice_override)
-    if output_format == "mp3":
-        mp3_path = result["file"].replace(".wav", ".mp3")
-        if os.path.isfile(mp3_path):
-            result["file"] = mp3_path
-            result["filename"] = result["filename"].replace(".wav", ".mp3")
-    return result
+    if output_format not in ("original", "wav"):
+        raise RuntimeError("format must be 'original' or 'wav'; convert externally with ffmpeg")
+    return _run_media_job_sync(_run_speak, url, source, voice_override)
 
 
 @app.route("/api/speak", methods=["POST"])
@@ -2285,15 +2189,18 @@ def speak_endpoint():
 
 @app.route("/api/speak/download", methods=["POST"])
 def speak_download():
-    """Download cached TTS audio as WAV or MP3."""
+    """Return the native generated WAV; post-processing belongs to the caller."""
     data = request.json
     url = data.get("url", "").strip()
     source = data.get("source", "summary").strip()
-    fmt = data.get("format", "mp3").strip().lower()
+    fmt = data.get("format", "original").strip().lower()
     voice_override = data.get("voice", "").strip()
 
     if not url:
         return jsonify({"error": "No URL provided"}), 400
+
+    if fmt not in ("original", "wav"):
+        return jsonify({"error": "Use original or wav; convert externally with ffmpeg"}), 400
 
     if voice_override:
         cache_key_voice = voice_override
@@ -2308,21 +2215,6 @@ def speak_download():
 
     tts_filename = _tts_cache_filename(text, cache_key_voice)
     wav_path = cache.entry_path(url, tts_filename)
-
-    if fmt == "mp3":
-        mp3_path = wav_path.replace(".wav", ".mp3")
-        if not os.path.isfile(mp3_path) and os.path.isfile(wav_path):
-            try:
-                subprocess.run(
-                    ["ffmpeg", "-y", "-i", wav_path, "-codec:a", "libmp3lame",
-                     "-qscale:a", "4", mp3_path],
-                    capture_output=True, timeout=60,
-                )
-            except Exception:
-                pass
-        if os.path.isfile(mp3_path):
-            return send_file(mp3_path, mimetype="audio/mpeg",
-                             as_attachment=True, download_name=f"{source}.mp3")
 
     if os.path.isfile(wav_path):
         return send_file(wav_path, mimetype="audio/wav",

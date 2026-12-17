@@ -111,7 +111,7 @@ def test_media_commands_delegate_to_shared_web_workflows(monkeypatch, capsys):
 	]) == 0
 	assert cli.main([
 		"speak", "https://example.com/a", "--source", "diarized",
-		"--voice", "calm", "--format", "mp3",
+		"--voice", "calm", "--format", "original",
 	]) == 0
 
 	assert workflows.calls == [
@@ -124,7 +124,7 @@ def test_media_commands_delegate_to_shared_web_workflows(monkeypatch, capsys):
 		("action", "https://example.com/a", "summarize", {}),
 		("action", "https://example.com/a", "translate_transcript", {"language": "Spanish"}),
 		("action", "https://example.com/a", "translate", {"language": "French"}),
-		("speak", "https://example.com/a", "diarized", "calm", "mp3"),
+		("speak", "https://example.com/a", "diarized", "calm", "original"),
 	]
 	assert "subprocess.run" not in inspect.getsource(cli.cmd_info)
 	assert "Transcript" in capsys.readouterr().out

@@ -6,6 +6,30 @@ maintained_by: agent
 
 # PLAN
 
+## Active: Preserve media without automatic re-encoding (2026-12-16)
+- [x] Serve native cached audio/video with accurate filenames and format
+      labels; preserve WebM, Opus, Ogg, AAC, MP3, and other source codecs.
+      Curiosity poke: legacy MP3 derivatives must never outrank a preserved
+      source, and cached WebM must still work after a page reload.
+      Completed 2026-12-16 22:15 EST: native cache formats and dynamic labels.
+- [x] Remove lossy extraction fallbacks, forced MP4 containers, and automatic
+      MP3 compatibility copies. Keep generated speech as WAV.
+      Completed 2026-12-16 22:15 EST: stream copy or clear error; no lossy fallback.
+- [x] Replace oversized STT AAC re-encoding with lossless audio chunks and
+      merge their transcript/word timestamps back onto the original timeline.
+      Curiosity poke: variable bitrate chunks may exceed the upload limit;
+      never silently encode a smaller file or drop transcript segments.
+      Completed 2026-12-16 22:15 EST: size-validated chunks and absolute timestamps.
+- [x] Prove encoded audio packet hashes survive extraction, verify native
+      download/cache/UI paths, run the full suite and builds, then deploy.
+      Completed 2026-12-16 22:18 EST: 552 tests, package and sandboxed Nix
+      checks pass. AAC/Opus/Vorbis/MP3 extraction retains every packet; AAC
+      and Opus chunking retain every packet and restore timestamps. Live
+      M4A HTTP download SHA-256 equals its original cached file. Service
+      restarted and healthy; native cache formats and rendered JS verified.
+      Browser automation is unavailable, so visual layout remains unverified.
+- [ ] Commit and push with exact-commit Nix test evidence.
+
 ## Completed: YouTube format fallback and concurrent requests (2026-12-16)
 - [x] Reproduce Android-client format unavailability with a persistent test;
       share the default-client retry between audio downloads and text actions.
@@ -187,6 +211,7 @@ compile metadata about or query with AI.
       format. Verified live on NQkYeyQo4xo (32.6 MB M4A). 2026-10-10 08:36 EDT.
 - [x] STT upload > 100 MB: send a cached 16 kHz mono 32k AAC `audio_stt.m4a`
       (2h02m: 118.6 MB -> 30.2 MB in 15 s). 2026-10-10 08:30 EDT.
+      Superseded 2026-12-16: use lossless chunks, never AAC re-encoding.
 - [ ] Rerun the playlist (manifest skips the 55 done); started by Claude 2026-10-10.
 - [x] yt-dlp pinned via its own `nixpkgs-ytdlp` input (bump alone with
       `nix flake update nixpkgs-ytdlp`): 2026.07.04 -> 2026.08.19, the newest
@@ -300,8 +325,8 @@ compile metadata about or query with AI.
       stdout to `ffmpeg` stdin pipe, leaving only the final cached audio on disk.
       Reuse the shipped metadata preflight; use a short `--download-sections`
       sample only when an extractor omits or misreports codec compatibility.
-      Curiosity poke: a failed M4A stream copy consumes the pipe, so the rare
-      MP3 fallback must deliberately redownload.
+      Curiosity poke: a failed native stream copy consumes the pipe, so a
+      lossless container retry would need a fresh stream. Never encode MP3.
 
 ## Active: Nix evaluation health (2026-08-17)
 - [x] Replace the deprecated Darwin platform predicate in the flake and verify

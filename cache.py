@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import shutil
 import time
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+from media_formats import cached_format
 
 TRACKING_PARAMS = {
 	"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
@@ -285,8 +286,10 @@ class Cache:
 				"last_accessed": meta.get("last_accessed", 0),
 				"pinned": bool(meta.get("pinned", False)),
 				"size_mb": round(size_bytes / (1024 * 1024), 3),
-				"has_audio": bool({"audio.m4a", "audio.mp3", "audio-192k.mp3"} & files),
-				"has_video": "video.mp4" in files,
+				"has_audio": cached_format(files, "audio") is not None,
+				"has_video": cached_format(files, "video") is not None,
+				"audio_format": cached_format(files, "audio"),
+				"video_format": cached_format(files, "video"),
 				"has_transcript": "transcript.txt" in files,
 				"has_summary": "summary.txt" in files,
 				"has_translation": has_translation,

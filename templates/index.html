@@ -616,6 +616,7 @@
   </div>
 
   <script src="{{ url_for('static', filename='job_status.js') }}"></script>
+  <script src="{{ url_for('static', filename='media_formats.js') }}"></script>
   <script>
     let currentFormat = 'video';
     let cardData = [];
@@ -847,6 +848,7 @@
       // Ready / downloading / done / error states
       el.className = 'card';
       const isAudio = cardFormat(c) === 'audio';
+      const nativeFormat = mediaFormatLabel(c.filename || c.cacheEntry?.[`${cardFormat(c)}_format`]);
 
       let thumbHtml;
       if (isAudio) {
@@ -866,7 +868,7 @@
 
       let actionHtml = '';
       if (c.status === 'ready') {
-        actionHtml = `<button class="card-dl-btn" onclick="dlCard(${idx})">Download</button>
+        actionHtml = `<button class="card-dl-btn" onclick="dlCard(${idx})">Download${nativeFormat ? ' ' + nativeFormat : ''}</button>
           <button class="card-dl-btn card-btn-alt" onclick="transcribeCard(${idx})">Transcribe</button>
           <button class="card-dl-btn card-btn-alt" onclick="speakersCard(${idx})" title="Do an extra pass to identify individual speakers when there are more than 1.">Diarize</button>
           <button class="card-dl-btn card-btn-alt prompt-edit-btn" title="Edit the speaker-naming prompt for this video" onclick="togglePromptEditor(${idx}, 'speakers')">&#9998;</button>
@@ -875,7 +877,7 @@
       } else if (c.status === 'downloading') {
         actionHtml = `<span class="card-status downloading"><span class="spin"></span> Downloading...</span>`;
       } else if (c.status === 'done') {
-        actionHtml = `<button class="card-dl-btn done" onclick="saveCard(${idx})">Save</button>
+        actionHtml = `<button class="card-dl-btn done" onclick="saveCard(${idx})">Save${nativeFormat ? ' ' + nativeFormat : ''}</button>
           <span class="card-status done">${esc(c.filename || '')}</span>`;
       } else if (c.status === 'error') {
         actionHtml = `<button class="card-dl-btn" onclick="dlCard(${idx})">Retry</button>
@@ -903,8 +905,7 @@
           const audioPlayerHtml = opState.audioUrl
             ? `<div style="margin-top:6px;display:flex;gap:6px;align-items:center;">
                 <audio data-op="${op}" controls ${audioState[op] ? '' : 'autoplay'} style="flex:1;height:32px;min-width:0;" src="${opState.audioUrl}"></audio>
-                <button class="card-dl-btn done" style="${btnStyle}white-space:nowrap;" onclick="downloadAudio(${idx},'${op}','mp3')">MP3</button>
-                <button class="card-dl-btn done" style="${btnStyle}white-space:nowrap;" onclick="downloadAudio(${idx},'${op}','wav')">WAV</button>
+                <button class="card-dl-btn done" style="${btnStyle}white-space:nowrap;" onclick="downloadAudio(${idx},'${op}')">${mediaFormatLabel(opState.audioFormat) || 'Download'}</button>
               </div>`
             : '';
           const audioErrorHtml = (opState.audioError && !opState.audioLoading && !opState.audioUrl)
@@ -1300,6 +1301,7 @@
           // Direct cached audio returned
           const blob = await res.blob();
           op.audioUrl = URL.createObjectURL(blob);
+          op.audioFormat = mediaFormatLabel('', blob.type);
           op.audioLoading = false;
           renderCard(idx);
         } else {
@@ -1331,6 +1333,7 @@
           if (!res.ok) throw new Error(`Speech download: HTTP ${res.status}`);
           const blob = await res.blob();
           op.audioUrl = URL.createObjectURL(blob);
+          op.audioFormat = mediaFormatLabel(data.filename, blob.type);
           op.audioLoading = false;
           renderCard(idx);
           return true;
@@ -1347,7 +1350,7 @@
       });
     }
 
-    async function downloadAudio(idx, opKey, format) {
+    async function downloadAudio(idx, opKey) {
       const c = cardData[idx];
       const source = _opToSource(opKey, c.ops?.[opKey]);
       if (!source) return;
@@ -1355,13 +1358,14 @@
         const res = await fetch('/api/speak/download', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: c.url, source, format }),
+          body: JSON.stringify({ url: c.url, source, format: 'original' }),
         });
         if (!res.ok) return;
         const blob = await res.blob();
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `${source}.${format}`;
+        const format = mediaFormatLabel('', blob.type).toLowerCase();
+        a.download = format ? `${source}.${format}` : source;
         a.click();
         URL.revokeObjectURL(a.href);
       } catch {}

@@ -2,6 +2,20 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { watchJob } = require('../static/job_status.js');
 
+test('download labels follow native extensions and MIME types', () => {
+	const { mediaFormatLabel } = require('../static/media_formats.js');
+	const cases = [
+		['interview.ogg', '', 'OGG'], ['clip.webm', '', 'WEBM'],
+		['voice.opus', '', 'OPUS'], ['recording.m4a', '', 'M4A'],
+		['legacy.mp3', '', 'MP3'], ['video.mkv', '', 'MKV'],
+		['', 'audio/wav', 'WAV'], ['', 'audio/ogg; codecs=opus', 'OGG'],
+		['', 'audio/webm', 'WEBM'], ['', 'audio/mp4', 'M4A'],
+		['', '', ''], ['<script>', '', ''],
+	];
+	assert.deepEqual(cases.map(([name, mime]) => mediaFormatLabel(name, mime)),
+		cases.map(([, , expected]) => expected));
+});
+
 function setup(fetchStatus, onData = () => false, onError = () => {}) {
 	const pending = new Map();
 	let nextId = 0;

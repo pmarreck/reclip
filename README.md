@@ -12,7 +12,7 @@ A self-hosted, open-source video, audio, and image downloader with a clean web U
 
 ### Original
 - Download videos from 1000+ supported sites (via [yt-dlp](https://github.com/yt-dlp/yt-dlp))
-- MP4 video or 192 kbps CBR MP3 audio extraction
+- Native video/audio downloads with stream-copy audio extraction; no automatic lossy re-encoding
 - Quality/resolution picker
 - Bulk downloads — paste multiple URLs at once
 - Automatic URL deduplication
@@ -124,7 +124,7 @@ path. ReClip also appends this process-PATH guidance to backend ffmpeg errors.
 ./bin/reclip action 'https://youtube.com/watch?v=...' translate --param language=French
 
 # Synthesize a summary or other cached text source
-./bin/reclip speak 'https://youtube.com/watch?v=...' --source summary --format mp3
+./bin/reclip speak 'https://youtube.com/watch?v=...' --source summary --format wav
 ```
 
 ## LLM Backend Configuration
@@ -299,7 +299,9 @@ stays loopback-gated, but that does not make the media API multi-user safe.
 ## Usage
 
 1. Paste one or more video URLs into the input box
-2. Choose **Video** or **Audio**. Audio downloads are 192 kbps CBR MP3.
+2. Choose **Video** or **Audio**. Downloads retain their source codecs;
+   audio extraction copies the encoded stream without re-encoding it.
+   Buttons show the actual saved format, such as **OGG**, **WEBM**, or **M4A**.
 3. Click **Fetch** to load video info and thumbnails
 4. Select quality/resolution if available
 5. Click **Download**, **Transcribe**, **Diarize**, or an action such as **Summarize**. Text actions use a cached diarized transcript when present, but never trigger diarization on their own.
@@ -317,9 +319,18 @@ queue is required. Inference throughput still depends on your model server.
 The cache stores downloaded audio, video, transcripts, summaries, and
 translations keyed by normalized URL (tracking parameters stripped). Repeated
 operations on the same URL are instant and the Download button serves existing
-media without contacting the source platform again. ReClip retains the original
-M4A audio for transcription and stores the user-facing compatibility file
-separately as `audio-192k.mp3`.
+media without contacting the source platform again. ReClip retains native
+audio/video formats, including WebM, Opus, Ogg, AAC/M4A, and MP3. Extraction
+or merging may change a container using stream copy, but never re-encodes
+lossy media. Conversion for a particular player is a separate, manual step
+(for example with FFmpeg). Generated speech is downloadable as its native WAV.
+
+Audio exceeding the speech server's 100 MiB upload cap is split into temporary,
+packet-preserving chunks. Transcript and word timestamps are merged back onto
+the original timeline; no compact AAC/MP3 replacement is generated. Inference
+may decode/resample to PCM internally without modifying the source cache.
+Historical compatibility MP3s remain on disk, but preserved source audio takes
+precedence when both exist.
 
 Use the cache controls in the loopback web UI to pin, delete, or clear cached
 entries. `./bin/reclip cache` reports the shared cache location and usage.

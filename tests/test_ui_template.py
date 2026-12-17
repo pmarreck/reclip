@@ -1,8 +1,48 @@
 """Regression contracts for the browser-side interaction template."""
 from pathlib import Path
+from html.parser import HTMLParser
+import subprocess
 
 
 TEMPLATE_PATH = Path(__file__).parents[1] / "templates" / "index.html"
+
+
+def test_rendered_browser_javascript_parses(client):
+    class Scripts(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.in_script = False
+            self.parts = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "script":
+                self.in_script = True
+
+        def handle_endtag(self, tag):
+            if tag == "script":
+                self.in_script = False
+
+        def handle_data(self, data):
+            if self.in_script:
+                self.parts.append(data)
+
+    scripts = Scripts()
+    response = client.get("/")
+    assert response.status_code == 200
+    scripts.feed(response.get_data(as_text=True))
+    assert scripts.parts
+    result = subprocess.run(["node", "--check"], input="\n".join(scripts.parts),
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+
+
+def test_download_buttons_use_native_labels_and_never_request_mp3():
+    template = TEMPLATE_PATH.read_text()
+    assert "filename='media_formats.js'" in template
+    assert "mediaFormatLabel(opState.audioFormat)" in template
+    assert "c.cacheEntry?.[`${cardFormat(c)}_format`]" in template
+    assert "format: 'original'" in template
+    assert "'mp3')\">MP3</button>" not in template
 
 
 def test_jobs_use_short_status_requests_instead_of_per_job_streams():

@@ -451,7 +451,7 @@ def build_parser():
 	p_playlist.add_argument("url", help="Playlist URL")
 	p_playlist.add_argument("--out-dir", "-o", default=".", help="Output directory (default: .)")
 	p_playlist.add_argument("--no-speakers", action="store_true",
-		help="Plain transcripts instead of diarized speaker-labelled ones")
+		help="Plain transcripts instead of diarized speaker-labeled ones")
 	p_playlist.add_argument("--delay", type=float, default=PLAYLIST_DEFAULT_DELAY_SECONDS,
 		metavar="SECONDS",
 		help=f"Pause between downloads to avoid YouTube bot checks (default: {PLAYLIST_DEFAULT_DELAY_SECONDS})")
@@ -487,7 +487,7 @@ def build_parser():
 	p_speak.add_argument("url", help="Video URL")
 	p_speak.add_argument("--source", default="summary", help="Cached source name (default: summary)")
 	p_speak.add_argument("--voice", default="", help="Voice override")
-	p_speak.add_argument("--format", choices=("wav", "mp3"), default="wav")
+	p_speak.add_argument("--format", choices=("original", "wav"), default="wav")
 
 	sub.add_parser("cache", help="Show cache stats")
 	sub.add_parser("config", help="Show backend configuration without API keys")
