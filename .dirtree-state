@@ -28,7 +28,7 @@ annotate=[
 	static/media_formats.js = Pure native media format labels for download buttons
 	templates/index.html = Single-page UI; cached cards retain artifact type and download locally, with Firefox-compatible Copy and text workflow controls.
 	tests/conftest.py = Pytest fixtures isolate both cache and transient download write boundaries.
-	tests/job_status.test.cjs = Behavioral browser polling tests using Node's test runner and injected scheduling.
+	tests/job_status.test.cjs = Browser polling and native format label behavior with injected scheduling
 	tests/test_actions.py = 22 tests: defaults match config.py prompts, source chains, cycle/dup/malformed validation, hot-reload last-good
 	tests/test_api.py = API/workflow regressions including corrupt audio recovery, atomic ffmpeg output, codec fallback, diarization, actions, and downloads.
 	tests/test_cli.py = Hermetic public CLI contracts for media workflow delegation and PATH launcher.
@@ -38,7 +38,7 @@ annotate=[
 	tests/test_media_preservation.py = Native download contracts and real encoded-packet preservation checks
 	tests/test_paragraphize.py = Pure regression contracts for lossless raw-transcript paragraphization.
 	tests/test_transcription_chunks.py = Upload cap, variable bitrate, packet preservation and timestamp regression tests
-	tests/test_ui_template.py = Regression contracts for Copy control markup and Firefox-compatible clipboard fallback in the UI template.
+	tests/test_ui_template.py = Rendered JavaScript syntax and browser interaction, clipboard, native format label contracts
 	transcript_profile.py = Pure core of the queryable transcript corpus: LLM profile prompt/parse (Greyson NDE Scale vocabulary), Markdown+frontmatter render/parse, experiencer filenames, retelling links
 	transcription_chunks.py = Lossless oversized STT uploads with packet-aligned chunks and timestamp merging
 ]

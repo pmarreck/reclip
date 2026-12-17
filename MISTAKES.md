@@ -6,6 +6,11 @@ maintained_by: agent
 
 # MISTAKES
 
+- **2026-12-16: Prepared patches against guessed context before reading it.**
+  Two patches failed their context checks without changing files. Read the
+  discovery command's result before constructing the patch; batching a read
+  with a guessed edit does not make the edit evidence-based.
+
 - **2026-08-27: Isolated the test cache but not transient downloads.** The
   `tmp_cache` fixture redirected `app.cache` while `app.DOWNLOAD_DIR` still
   pointed into the checkout, so otherwise passing API tests left fixture media

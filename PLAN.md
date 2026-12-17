@@ -28,7 +28,9 @@ maintained_by: agent
       M4A HTTP download SHA-256 equals its original cached file. Service
       restarted and healthy; native cache formats and rendered JS verified.
       Browser automation is unavailable, so visual layout remains unverified.
-- [ ] Commit and push with exact-commit Nix test evidence.
+- [x] Commit and push with exact-commit Nix test evidence. Completed
+      2026-12-16 22:19 EST: `b35bc4f` pushed to origin/main after the
+      required `checks.aarch64-darwin.test` evidence check passed.
 
 ## Completed: YouTube format fallback and concurrent requests (2026-12-16)
 - [x] Reproduce Android-client format unavailability with a persistent test;
@@ -320,7 +322,9 @@ compile metadata about or query with AI.
       Curiosity poke: browser-cookie access must remain opt-in when the server
       is reachable off-loopback, and video/yt-dlp requests must not inherit it.
 
-## Next: RAM-first audio acquisition (2026-08-18)
+## Deferred Proposal: RAM-first audio acquisition (2026-08-18)
+Peter selected metadata inspection only for now; this streaming proposal
+was not selected for implementation and is outside the current preservation fix.
 - [ ] Replace the temporary progressive-video file with a direct `yt-dlp`
       stdout to `ffmpeg` stdin pipe, leaving only the final cached audio on disk.
       Reuse the shipped metadata preflight; use a short `--download-sections`

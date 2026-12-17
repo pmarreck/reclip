@@ -16,7 +16,7 @@ changes there leave no trace in git. This file — plus the tracked
 `omlx-state.json` (repo root) is a **redacted, deterministic snapshot** of
 oMLX's local state: app version, installed models, and the model-type
 overrides from `~/.omlx/model_settings.json`. Because it's version-controlled,
-`jj diff omlx-state.json` shows exactly what local model state changed.
+`git diff omlx-state.json` shows exactly what local model state changed.
 
 ```sh
 nix develop -c python scripts/omlx_snapshot.py          # refresh the snapshot
