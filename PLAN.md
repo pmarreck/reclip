@@ -575,4 +575,4 @@ Shipped this arc (all on `main`, Garnix green):
 
 ## Elm frontend
 
-- [ ] Convert the Flask workspace and screenshot guide to Elm. Verify offline behavior, native media, job recovery and layout through 3440 pixels. Publish the public guide only. (impact: 5, exposure: 10, upfront: 8, carrying: 4, id: 01a294e6e28b70bfadd74c6efd895df6)
+- [x] Converted the Flask workspace, screenshot tour and Pages redirect to Elm. Verified optimized builds, Elm review, 13 Elm tests, 537 local tests and four CI targets. Checked layouts from 320 to 3440 pixels and exercised native media, editing and job recovery with isolated fixtures. Published only the [guide](https://pmarreck.github.io/reclip/README.html) and confirmed the deployed files match. (impact: 5, exposure: 10, upfront: 8, carrying: 4, id: 01a294e6e28b70bfadd74c6efd895df6, commit: 130ca43, done: 2026-12-20T16:39:13.996987213-05:00)
