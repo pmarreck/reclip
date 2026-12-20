@@ -1,0 +1,6 @@
+# Publish the guide and its public assets only.
+exclude:
+  - superpowers
+  - upstream
+  - plan_context
+  - PLAN_LOG.md

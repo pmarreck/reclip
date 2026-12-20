@@ -1,0 +1,3 @@
+checks.x86_64-linux.test
+checks.aarch64-darwin.test
+checks.x86_64-linux.walkthrough

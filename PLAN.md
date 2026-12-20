@@ -568,3 +568,7 @@ Shipped this arc (all on `main`, Garnix green):
       "u.s.","u.k.","u.s.a.","d.c.","n.j.","n.y.","a.m.","p.m.","jan.","feb.","mar.",
       "apr.","jun.","jul.","aug.","sep.","sept.","oct.","nov.","dec.","no.","vol."})
     plus regex for acronyms (^([a-z]\.)+$) and single initials (^[a-z]\.$).
+
+## Interactive README
+
+- [ ] Publish and verify the interactive web walkthrough with isolated fictional examples. Review documentation and local data formats without changing existing readers. (impact: 5, exposure: 10, upfront: 4, carrying: 2, id: 01a293cb621d7656844258d330d14b00)

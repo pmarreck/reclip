@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>@@TITLE@@</title>
+<meta name="description" content="@@DESC@@">
+<link rel="canonical" href="@@URL@@">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="@@TITLE@@">
+<meta property="og:description" content="@@DESC@@">
+<meta property="og:url" content="@@URL@@">
+<meta property="og:image" content="@@PREVIEW@@">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="@@ALT@@">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="@@TITLE@@">
+<meta name="twitter:description" content="@@DESC@@">
+<meta name="twitter:image" content="@@PREVIEW@@">
+<meta name="twitter:image:alt" content="@@ALT@@">
+<script type="application/json" id="frontmatter">@@META@@</script>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#f6f3ec;--ink:#202036;--warm:#b63c15;--peach:#ffad7a;--rule:#cecbc5;--mono:ui-monospace,monospace}
+body{margin:auto;max-width:1280px;padding:0 4vw;color:var(--ink);background:var(--paper);font:17px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+a{color:inherit;text-underline-offset:4px}
+button,summary{cursor:pointer}
+:focus-visible{outline:3px solid #009eac;outline-offset:4px}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+header,footer{padding:18px 0;border-bottom:1px solid var(--rule);font-size:14px}
+header nav{display:flex;gap:24px}
+header b,.label,.steps a,button,.save{font:600 13px/1.35 var(--mono)}
+header b,.label{letter-spacing:1.4px;text-transform:uppercase}
+header b:before{content:'▶';background:#dd4e1d;color:white;border-radius:50%;margin-right:10px;padding:4px 6px 4px 8px}
+.intro{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:5%;padding:32px 0}
+h1,h2,h3,p,figure,blockquote{margin:0}
+h1{font:normal clamp(68px,9vw,126px)/1 Georgia,serif;letter-spacing:-.05em}
+h1 em,h1 sup{color:var(--warm)}
+h1 sup{font:normal .54em system-ui;margin-left:.1em}
+.intro p{font-size:clamp(16px,1.45vw,20px);max-width:69ch;line-height:1.48}
+#tour{background:#1c1f36;color:#fffaf1;border-radius:20px;padding:clamp(18px,3vw,36px);box-shadow:0 14px 28px -22px #11133199}
+.label{color:var(--peach)}
+.reset,dialog button,.zoom{border:0;color:inherit;background:transparent;padding:9px 2px;text-decoration:underline;text-underline-offset:4px}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:12px 0 24px}
+.steps a{border:1px solid #64647c;border-radius:8px;padding:13px 6px;text-align:center;text-decoration:none;font-size:15px}
+.steps span{font-weight:400;opacity:.8;margin-right:.6em}
+.steps a:hover{border-color:var(--peach)}
+.steps a[aria-current]{background:var(--peach);color:#261d2d;border-color:var(--peach)}
+article:not([hidden]){display:grid;grid-template-columns:31fr 65fr;gap:4%;align-items:center}
+article+article{margin-top:36px}
+.enhanced article{margin:0}
+article h2{font:normal clamp(29px,3vw,44px)/1.1 Georgia,serif;letter-spacing:-.03em;margin-bottom:14px}
+article p,.note,figcaption{color:#d4d7e8;font-size:15px}
+blockquote{margin:18px 0 10px;border-left:2px solid var(--peach);padding-left:14px;white-space:pre-line;font-size:16px}
+.save{color:var(--peach);display:inline-block;padding:6px 0}
+figure{min-width:0}
+figure img{display:block;width:100%;border-radius:10px}
+.enhanced figure img{cursor:zoom-in}
+figcaption,.note{font-size:13px}
+.note{margin-top:15px;border-top:1px solid #45485e;padding-top:15px}
+dialog{width:min(96vw,1240px);padding:12px;border:0;border-radius:14px;color:white;background:#191b32}
+dialog::backdrop{background:#09091dde}
+dialog img{min-width:820px;width:100%;display:block}
+dialog button{position:sticky;left:0;top:0;background:#191b32;padding:10px}
+#guide{max-width:880px;margin:45px auto}
+#guide h2{font:normal 38px/1.1 Georgia,serif;letter-spacing:-.04em;margin:35px 0 18px}
+#guide h3{margin-top:26px}
+#guide p,#guide li{margin:10px 0}
+#guide a{color:#97310d}
+pre,code{font:14px/1.6 var(--mono)}
+pre{background:#e8e5dc;padding:18px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+details{margin-top:22px;border-block:1px solid var(--rule);padding:18px 0}
+summary{font-weight:650}
+table{border-collapse:collapse;font-size:15px;width:100%;table-layout:fixed}
+td,th{border-bottom:1px solid var(--rule);text-align:left;padding:8px;vertical-align:top}
+footer{border-top:1px solid var(--rule);border-bottom:0}
+@media(max-width:840px){
+  .intro{display:block;padding:22px 0}.intro p{margin-top:12px}
+  article:not([hidden]){display:flex;flex-direction:column;gap:18px;align-items:stretch}
+  header nav{gap:14px}.steps a{font-size:13px}.steps span{display:block;margin:0}
+  #guide{margin:28px auto}
+}
+@media(max-width:540px){
+  .steps{grid-template-columns:1fr 1fr;margin-bottom:18px}.steps span{display:inline;margin-right:.5em}
+  header b,.label{font-size:11px}header{font-size:13px}.row{gap:6px}
+  #tour{margin:0 -1vw;padding:16px}td,th{padding:4px;font-size:13px}td code{font-size:12px}
+}
+</style>
+</head>
+<body>
+<header><b>ReClip / Web tour</b><nav><a href="#quick-start">Setup</a><a href="https://github.com/pmarreck/reclip">GitHub ↗</a></nav></header>
+<main>
+<div class="intro"><h1>Re<em>Clip</em><sup>+</sup></h1>@@LEAD@@</div>
+<section id="tour" aria-label="Screenshot walkthrough">
+<div class="row"><span class="label">@@EPISODE@@</span><button class="reset" hidden>Reset</button></div>
+<nav class="steps" aria-label="Choose a step">@@STEPS@@</nav>
+<div aria-live="polite">@@CARDS@@</div>
+<p class="note">Choose a step to explore real screenshots with fictional data. No model runs, no media is fetched, and the tour saves no browser data.</p>
+</section>
+<section id="guide">
+@@GUIDE@@
+<details id="reference"><summary>Backend setup, CLI commands and troubleshooting</summary>
+@@REFERENCE@@
+</details>
+</section>
+</main>
+<footer><a href="https://github.com/pmarreck/reclip/blob/main/LICENSE">MIT license</a><a href="#tour">Back to the tour ↑</a></footer>
+<dialog aria-label="Enlarged screenshot"><form method="dialog"><button>Close ×</button></form><img alt=""></dialog>
+<script>@@SCRIPT@@</script>
+</body></html>

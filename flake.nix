@@ -40,8 +40,62 @@
         speakrsLib = if speakrsPkg == null then "" else
           "${speakrsPkg}/lib/libspeakrs_ffi${if pkgs.stdenv.hostPlatform.isDarwin then ".dylib" else ".so"}";
         speakrsOrtLib = if speakrsPkg == null then "" else speakrsPkg.passthru.ortLib;
+        browserTools = {
+          CHROMIUM = "${pkgs.chromium}/bin/chromium";
+          PLAYWRIGHT = "${pkgs.playwright-driver}/index.mjs";
+          FONTCONFIG_FILE = pkgs.makeFontsConf {
+            fontDirectories = [ pkgs.dejavu_fonts pkgs.liberation_ttf pkgs.noto-fonts-color-emoji ];
+          };
+        };
+        pages = pkgs.runCommand "reclip-pages" {
+          nativeBuildInputs = [ pkgs.nodejs pkgs.pandoc ];
+        } ''
+          ln -s ${./site} site
+          ln -s ${./README.md} README.md
+          mkdir "$out"
+          node site/generate.mjs
+          mv README.html "$out/"
+        '';
       in
       {
+        packages.pages = pages;
+        checks.${if system == "x86_64-linux" then "walkthrough" else null} =
+          pkgs.runCommand "reclip-walkthrough-test" browserTools ''
+            export HOME=$TMPDIR
+            ln -s ${./site} site
+            mkdir docs
+            ln -s ${pages}/README.html docs/README.html
+            ln -s ${./docs/icon.png} docs/icon.png
+            ${pkgs.nodejs}/bin/node site/browser.mjs
+            touch "$out"
+          '';
+
+        # Separate from the service and normal test closure. Chromium only
+        # receives the rendered template, static files and synthetic replies.
+        packages.${if system == "x86_64-linux" then "screenshots" else null} =
+          pkgs.runCommand "reclip-screenshots" (browserTools // {
+            nativeBuildInputs = [ pythonEnv pkgs.nodejs pkgs.libwebp ];
+          }) ''
+          export HOME=$TMPDIR RECLIP_CONFIG_DIR=$TMPDIR/config RECLIP_CACHE_DIR=$TMPDIR/cache
+          mkdir -p "$out" site
+          cp ${./.}/*.py .
+          cp -r ${./templates} templates
+          cp -r ${./static} static
+          cp ${./site/capture.mjs} site/capture.mjs
+          cp ${./site/example.json} site/example.json
+          cp ${./site/night.svg} site/night.svg
+          python - <<'PY'
+          from app import app
+          from pathlib import Path
+          with app.test_client() as client:
+              for path, name in [("/", "index.html"), ("/api/actions", "actions.json")]:
+                  response = client.get(path)
+                  assert response.status_code == 200
+                  Path(name).write_bytes(response.data)
+          PY
+          node site/capture.mjs
+        '';
+
         packages.default = pkgs.stdenv.mkDerivation {
           pname = "reclip";
           version = "0.1.0";
@@ -107,6 +161,7 @@
           checkPhase = ''
             export HOME=$TMPDIR
             export RECLIP_CONFIG_DIR=$TMPDIR/reclip-config
+            node site/check.mjs ${pages}/README.html
             python -m pytest tests/ -v
           '';
 

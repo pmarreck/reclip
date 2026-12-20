@@ -19,17 +19,23 @@ for arg in "$@"; do
 	esac
 done
 
+targets=(.#pages)
+if [[ $(uname -s)-$(uname -m) == Linux-x86_64 ]]; then
+	targets+=(.#checks.x86_64-linux.walkthrough)
+fi
+outputs=$(nix build --no-link --print-out-paths "${targets[@]}") || exit 1
+pages=""
+while IFS= read -r output; do
+	if [[ -f $output/README.html ]]; then pages=$output/README.html; fi
+done <<< "$outputs"
+[[ -n $pages ]] || exit 1
 case "$mode" in
-	unit)
-		exec nix develop -c python -m pytest \
-			--ignore=tests/integration tests/ -v "${extra[@]}"
-		;;
-	integration)
-		export RECLIP_INTEGRATION=1
-		exec nix develop -c python -m pytest tests/integration -v "${extra[@]}"
-		;;
-	all)
-		export RECLIP_INTEGRATION=1
-		exec nix develop -c python -m pytest tests/ -v "${extra[@]}"
-		;;
+	unit)        args=(--ignore=tests/integration tests/) ;;
+	integration) export RECLIP_INTEGRATION=1; args=(tests/integration) ;;
+	all)         export RECLIP_INTEGRATION=1; args=(tests/) ;;
 esac
+exec nix develop -c bash -c '
+	node site/check.mjs "$1" || exit 1
+	shift
+	exec python -m pytest "$@"
+' reclip-tests "$pages" "${args[@]}" -v "${extra[@]}"
