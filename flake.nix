@@ -179,16 +179,12 @@
           '';
         };
 
-        # Idempotently patch a locally-installed oMLX.app so its bundled
-        # transformers can construct WhisperProcessor (works around a
-        # mistral_common <1.10 vs transformers 5.x version mismatch in the
-        # oMLX 0.3.x bundle). Run with: `nix run .#fix-omlx`
-        # See scripts/fix-omlx-stt.sh for the full explanation + revert/check
-        # modes. Upstream tracking issue: jundot/omlx (TBD).
+        # Retain check and revert support for older installations.
+        # oMLX 0.3.9 includes https://github.com/jundot/omlx/pull/1116.
         apps.fix-omlx = {
           type = "app";
           meta = {
-            description = "Patch a locally-installed oMLX.app so STT (Whisper) works";
+            description = "Legacy Whisper workaround for the oMLX 0.3.8 macOS app only";
           };
           program = toString (pkgs.writeShellScript "fix-omlx" ''
             export PATH="${pkgs.python312}/bin:$PATH"

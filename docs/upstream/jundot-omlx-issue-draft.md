@@ -1,7 +1,8 @@
-# Upstream issue draft — jundot/omlx
+# Archived oMLX 0.3.8 Whisper issue
 
-> Save this somewhere local; copy into the GitHub issue body when filing.
-> The PR (against `pyproject.toml` / `requirements`) should be a one-liner.
+> [Upstream resolved this issue](https://github.com/jundot/omlx/issues/1072)
+> in [oMLX 0.3.9](https://github.com/jundot/omlx/blob/v0.3.9/pyproject.toml#L37-L45).
+> The original report below describes 0.3.8rc1. Prefer upgrading to patching the app.
 
 ## Title suggestion
 

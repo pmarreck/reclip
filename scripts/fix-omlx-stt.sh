@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Idempotently patch the bundled oMLX.app so its STT engine can load Whisper.
+# Legacy workaround for the oMLX 0.3.8 macOS app. Prefer upgrading.
+# The dependency was fixed in 0.3.9. Do not patch later releases.
 #
 # Root cause:
-#   oMLX 0.3.x bundles transformers 5.x against mistral_common 1.9.x, but
+#   oMLX 0.3.8 bundled transformers 5.x with mistral_common 1.9.x, but
 #   transformers/tokenization_mistral_common.py imports `ReasoningEffort`
 #   which was only added in mistral_common 1.10. The import fails at module
 #   load. WhisperProcessor.from_pretrained() walks the transformers module
@@ -14,7 +15,7 @@
 # so non-Mistral processors (Whisper, Voxtral, etc.) load cleanly. Safe to
 # re-run; idempotent. Reverted automatically if oMLX auto-updates the file.
 #
-# Tracked upstream: https://github.com/jundot/omlx/issues/<TODO>
+# Resolved upstream in https://github.com/jundot/omlx/pull/1116
 #
 # Usage:
 #   ./scripts/fix-omlx-stt.sh              # patch /Applications/oMLX.app

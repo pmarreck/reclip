@@ -109,33 +109,32 @@ on first launch, then hot-reloads valid edits.
 
 ### STT model notes
 
-The default `RECLIP_STT_MODEL` is `whisper-large-v3-turbo-8bit` on oMLX 0.4.4+.
-It retains word timestamps for diarization and passed ReClip's long-form
-regression sample without the repeated-token and repeated-segment failures that
-occurred with the former fp16 default. Other tested options on oMLX:
+ReClip defaults to `whisper-large-v3-turbo-8bit`. Set `RECLIP_STT_MODEL` to
+the name your server exposes. For speaker labels, choose a model that returns
+word timestamps.
+
+These results describe earlier ReClip tests. Model support can vary by oMLX
+version and how the model was packaged.
 
 | Model | Status | Notes |
 |-------|--------|-------|
-| `whisper-large-v3-turbo-8bit` | ✅ Recommended | ~860 MB; word timestamps work on oMLX 0.4.4+ and it is ReClip's default. |
-| `whisper-large-v3-fp16` | ✅ Alternate | ~3 GB, full precision. It remains selectable, but repeated-token/segment corruption was observed in ReClip's long-form regression sample. |
-| `mlx-community/whisper-large-v3-8bit` | ✅ Works | ~860 MB, quantized non-turbo. HF processor included. |
-| `mlx-community/whisper-large-v3-mlx` | ❌ Doesn't load | Ships `weights.npz` instead of `model.safetensors`; oMLX's model discovery ignores it. |
+| `whisper-large-v3-turbo-8bit` | Default | About 860 MB. Returned word timestamps on oMLX 0.4.4 and passed the long-form regression sample. |
+| `whisper-large-v3-fp16` | Alternate | About 3 GB. Repeated tokens and segments in the long-form sample. |
+| `mlx-community/whisper-large-v3-8bit` | Loaded | About 860 MB. Includes the Hugging Face processor. |
+| `mlx-community/whisper-large-v3-mlx` | Undetected in testing | The tested package used `weights.npz` instead of `model.safetensors`. |
 
-ReClip+ has a workaround for the oMLX "stale processor" caching bug: when it sees `Processor not found` from `/v1/audio/transcriptions`, it POSTs to `/v1/models/{model}/unload` and retries once. That handles transient stale-state cases.
+#### Troubleshooting Whisper on oMLX
 
-#### oMLX 0.3.x: WhisperProcessor fails for ALL models
+If the server reports `Processor not found`, ReClip requests a model unload
+and retries once. If the error persists, check the oMLX server log for the
+underlying load error.
 
-oMLX 0.3.8rc1's bundle pins `transformers 5.x` against `mistral_common 1.9.x`. `transformers/tokenization_mistral_common.py` imports `ReasoningEffort` (added in `mistral_common 1.10`), and `WhisperProcessor.from_pretrained()` walks the transformers module map during processor discovery, so it hits the broken import and silently falls back to `_processor=None`. oMLX then misreports this as "missing `preprocessor_config.json`", even on models with complete HF processor files.
-
-Check the installed version before applying the legacy workaround.
-
-```bash
-nix run .#fix-omlx        # apply the patch
-nix run .#fix-omlx -- --check    # report patched/unpatched
-nix run .#fix-omlx -- --revert   # restore from .reclip-backup
-```
-
-The patch makes the `ReasoningEffort` import optional. Restart oMLX after applying or reverting it.
+The [oMLX 0.3.8 macOS app](https://github.com/jundot/omlx/issues/1072)
+could report missing processor files when a dependency prevented Whisper
+from loading. [oMLX 0.3.9](https://github.com/jundot/omlx/blob/v0.3.9/pyproject.toml#L37-L45)
+fixed that dependency. If you still use 0.3.8, upgrade oMLX. Later releases,
+including [0.8.7](https://github.com/jundot/omlx/blob/v0.8.7/pyproject.toml),
+need no local patch for this issue.
 
 ### TTS model notes
 
