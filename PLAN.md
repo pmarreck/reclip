@@ -572,3 +572,7 @@ Shipped this arc (all on `main`, Garnix green):
 ## Interactive README
 
 - [x] Published the [web walkthrough](https://pmarreck.github.io/reclip/README.html) using a fresh offline browser with fictional fixtures. Verified the deployed bytes, navigation, downloads, reset and static fallback. Preserved existing configuration and cache formats. (impact: 5, exposure: 10, upfront: 4, carrying: 2, id: 01a293cb621d7656844258d330d14b00, commit: 943e881, done: 2026-12-20T09:37:27.834402192-05:00)
+
+## Elm frontend
+
+- [ ] Convert the Flask workspace and screenshot guide to Elm. Verify offline behavior, native media, job recovery and layout through 3440 pixels. Publish the public guide only. (impact: 5, exposure: 10, upfront: 8, carrying: 4, id: 01a294e6e28b70bfadd74c6efd895df6)

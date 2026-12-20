@@ -1,49 +1,37 @@
-// Real anchors and complete static articles remain usable without JavaScript.
-const steps = [...document.querySelectorAll('.steps a')]
-const cards = steps.map(link => document.querySelector(link.hash))
-const reset = document.querySelector('.reset')
-const dialog = document.querySelector('dialog')
-const title = document.title
-
-// @big_o {"function":"tour.render","id":"show_step","n":"steps","work":"step visits","model":"O(n)"}
-function render() {
-  const index = Math.max(0, steps.findIndex(link => link.hash === location.hash))
-  steps.forEach((link, i) => {
-    cards[i].hidden = i !== index
-    if (i === index) link.setAttribute('aria-current', 'step')
-    else link.removeAttribute('aria-current')
-  })
-  dialog.close()
-  document.title = cards[index].querySelector('h2').textContent + ' · ' + title
-}
-
-// @big_o {"function":"tour.select","id":"select_step","n":"steps","work":"step visits","model":"O(n)"}
-function select(link) {
-  if (link.hash !== location.hash) history.pushState(null, '', link.hash)
-  render()
-}
-
-if (typeof dialog.showModal === 'function') {
-  steps.forEach(link => link.addEventListener('click', event => {
-    if (event.button || event.metaKey || event.altKey || event.shiftKey || event.ctrlKey) return
-    event.preventDefault()
-    select(link)
-  }))
-  cards.forEach(card => {
-    const image = card.querySelector('img')
-    const zoom = card.querySelector('.zoom')
-    image.onclick = zoom.onclick = () => {
-      const large = dialog.querySelector('img')
-      large.src = image.src
-      large.alt = image.alt
-      dialog.showModal()
+// The static articles supply Elm's flags even from a saved, offline copy.
+{
+  const node = document.querySelector('#tour')
+  try {
+    const slides = Array.from(node.querySelectorAll('article'), item => ({
+      key: item.id, label: item.getAttribute('aria-label'),
+      heading: item.querySelector('h2').textContent,
+      hint: item.querySelector('p').textContent,
+      sample: item.querySelector('blockquote').textContent,
+      image: item.querySelector('img').src,
+      caption: item.querySelector('figcaption').firstChild.textContent,
+      file: item.querySelector('.save')?.href ?? null
+    }))
+    const flags = {slides, hash: location.hash, title: document.title,
+      episode: node.querySelector('.label').textContent}
+    const {ports} = Elm.Tour.init({node, flags})
+    const sync = () => ports.locationChanged.send(location.hash)
+    const present = ({title, modal, fragment}) => {
+      if (typeof title !== 'string' || typeof modal !== 'boolean' ||
+          (fragment !== '' && !slides.some(s => '#' + s.key === fragment))) throw Error('Invalid tour event')
+      document.title = title
+      if (fragment && location.hash !== fragment) history.pushState(null, '', fragment)
+      const dialog = document.querySelector('#tour dialog')
+      if (modal && !dialog.open) dialog.showModal()
+      if (!modal && dialog.open) dialog.close()
     }
-    zoom.hidden = false
-  })
-  reset.onclick = () => select(steps[0])
-  reset.hidden = false
-  window.addEventListener('hashchange', render)
-  window.addEventListener('popstate', render)
-  document.querySelector('#tour').classList.add('enhanced')
-  render()
+    ports.present.subscribe(present)
+    addEventListener('hashchange', sync)
+    addEventListener('pagehide', event => {
+      if (event.persisted) return
+      removeEventListener('hashchange', sync)
+      ports.present.unsubscribe(present)
+    })
+  } catch {
+    document.querySelector('.note').prepend('Interactive controls unavailable. ')
+  }
 }

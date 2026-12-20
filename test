@@ -19,16 +19,20 @@ for arg in "$@"; do
 	esac
 done
 
-targets=(.#pages)
+targets=(.#pages .#web ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).elm")
 if [[ $(uname -s)-$(uname -m) == Linux-x86_64 ]]; then
-	targets+=(.#checks.x86_64-linux.walkthrough)
+	targets+=(.#checks.x86_64-linux.walkthrough .#checks.x86_64-linux.workspace)
 fi
 outputs=$(nix build --no-link --print-out-paths "${targets[@]}") || exit 1
 pages=""
+web=""
 while IFS= read -r output; do
+	if [[ -f $output/Main.js ]]; then web=$output/Main.js; fi
 	if [[ -f $output/README.html ]]; then pages=$output/README.html; fi
 done <<< "$outputs"
-[[ -n $pages ]] || exit 1
+[[ -n $pages && -n $web ]] || exit 1
+cmp static/Main.js "$web" || exit 1
+cmp static/licenses.txt "${web%/*}/licenses.txt" || exit 1
 case "$mode" in
 	unit)        args=(--ignore=tests/integration tests/) ;;
 	integration) export RECLIP_INTEGRATION=1; args=(tests/integration) ;;

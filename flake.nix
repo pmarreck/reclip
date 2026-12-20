@@ -47,30 +47,50 @@
             fontDirectories = [ pkgs.dejavu_fonts pkgs.liberation_ttf pkgs.noto-fonts-color-emoji ];
           };
         };
+        # Capture inputs exclude generated screenshots and release artifacts.
+        flaskSources = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions (map (name: ./. + ("/" + name))
+            (builtins.filter (pkgs.lib.hasSuffix ".py") (builtins.attrNames (builtins.readDir ./.))));
+        };
+        web = import ./frontend { inherit pkgs; };
+        elmChecks = import ./frontend/checks.nix { inherit pkgs; };
         pages = pkgs.runCommand "reclip-pages" {
           nativeBuildInputs = [ pkgs.nodejs pkgs.pandoc ];
         } ''
           ln -s ${./site} site
           ln -s ${./README.md} README.md
           mkdir "$out"
+          ln -s ${web}/Tour.js Tour.js
+          ln -s ${web}/Landing.js Landing.js
+          ln -s ${web}/licenses.txt licenses.txt
           node site/generate.mjs
-          mv README.html "$out/"
+          mv README.html index.html "$out/"
         '';
       in
       {
         packages.pages = pages;
+        checks.${if system == "x86_64-linux" then "workspace" else null} =
+          self.packages.${system}.screenshots.overrideAttrs (_: {
+            name = "reclip-workspace";
+            TEST_WORKSPACE = "1";
+          });
+        packages.web = web;
+        checks.web = web;
+        checks.elm = elmChecks;
         checks.${if system == "x86_64-linux" then "walkthrough" else null} =
           pkgs.runCommand "reclip-walkthrough-test" browserTools ''
             export HOME=$TMPDIR
             ln -s ${./site} site
             mkdir docs
             ln -s ${pages}/README.html docs/README.html
+            ln -s ${pages}/index.html docs/index.html
             ln -s ${./docs/icon.png} docs/icon.png
             ${pkgs.nodejs}/bin/node site/browser.mjs
             touch "$out"
           '';
 
-        # Separate from the service and normal test closure. Chromium only
+        # The service never depends on Chromium. This check only
         # receives the rendered template, static files and synthetic replies.
         packages.${if system == "x86_64-linux" then "screenshots" else null} =
           pkgs.runCommand "reclip-screenshots" (browserTools // {
@@ -78,9 +98,16 @@
           }) ''
           export HOME=$TMPDIR RECLIP_CONFIG_DIR=$TMPDIR/config RECLIP_CACHE_DIR=$TMPDIR/cache
           mkdir -p "$out" site
-          cp ${./.}/*.py .
+          cp ${flaskSources}/*.py .
           cp -r ${./templates} templates
-          cp -r ${./static} static
+          mkdir static
+          ln -s ${web}/Main.js static/Main.js
+          ln -s ${./static/device.js} static/device.js
+          ln -s ${./static/favicon.svg} static/favicon.svg
+          ln -s ${web} web
+          ln -s ${./frontend} frontend
+          cp ${./site/ports.mjs} site/ports.mjs
+          cp ${./site/workspace.mjs} site/workspace.mjs
           cp ${./site/capture.mjs} site/capture.mjs
           cp ${./site/example.json} site/example.json
           cp ${./site/night.svg} site/night.svg
@@ -107,6 +134,8 @@
           dontBuild = true;
 
           installPhase = ''
+            cmp static/Main.js ${web}/Main.js
+            cmp static/licenses.txt ${web}/licenses.txt
             mkdir -p $out/share/reclip $out/bin
             cp -r app.py cli.py filenames.py playlist_archive.py playlist_snapshot.py transcript_profile.py prompt_templates.py config.py cache.py llm_client.py service.py media_extractor.py media_formats.py transcription_chunks.py actions.py diarizer.py speakers.py paragraphize.py templates static assets $out/share/reclip/
             makeWrapper ${pythonEnv}/bin/python $out/bin/reclip \
@@ -134,7 +163,7 @@
         devShells.default = pkgs.mkShell {
           buildInputs = [
             pythonEnv
-            pkgs.nodejs # Browser polling tests only; not part of the service runtime.
+            pkgs.nodejs # Browser adapter and publishing tests.
             pkgs.ffmpeg
             yt-dlp
             pkgs.gallery-dl
@@ -167,6 +196,9 @@
           checkPhase = ''
             export HOME=$TMPDIR
             export RECLIP_CONFIG_DIR=$TMPDIR/reclip-config
+            cmp static/Main.js ${web}/Main.js
+            cmp static/licenses.txt ${web}/licenses.txt
+            test -e ${elmChecks}
             node site/check.mjs ${pages}/README.html
             python -m pytest tests/ -v
           '';

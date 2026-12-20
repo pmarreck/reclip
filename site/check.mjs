@@ -1,9 +1,11 @@
+import { dirname, join } from 'node:path'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 
 const path = process.argv[2] || "docs/README.html"
 assert.ok(existsSync(path), 'The interactive README is missing')
 const page = readFileSync(path, 'utf8')
+assert.equal(readFileSync(join(dirname(path),'index.html'),'utf8') === readFileSync('docs/index.html','utf8'),true,'Regenerate the landing page')
 const md = readFileSync('README.md', 'utf8')
 assert.ok(page.includes(md.split('\n\n')[1].replaceAll('\n', ' ')), 'missing Markdown introduction')
 assert.ok(page.includes('git clone https://github.com/pmarreck/reclip.git'))

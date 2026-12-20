@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<noscript><meta http-equiv="refresh" content="0; url=README.html"></noscript>
+<title>ReClip+ walkthrough</title>
+<meta name="description" content="Explore the ReClip web app with an illustrated example, then set up your own server.">
+<link rel="canonical" href="@@URL@@">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="@@TITLE@@">
+<meta property="og:description" content="@@DESC@@">
+<meta property="og:url" content="@@URL@@">
+<meta property="og:image" content="@@PREVIEW@@">
+<meta property="og:image:alt" content="@@ALT@@">
+</head>
+<body>
+<main><a id="landing" href="README.html">Open the ReClip walkthrough</a></main>
+<script>@@LANDING@@</script>
+<script>
+const landing = Elm.Landing.init({node:document.querySelector('#landing'),
+  flags:{query:location.search,fragment:location.hash}})
+landing.ports.redirect.subscribe(target => {
+  if (/^README\.html(?:[?#]|$)/.test(target)) location.replace(target)
+})
+</script>
+</body>
+</html>

@@ -42,7 +42,7 @@ h1{font:normal clamp(68px,9vw,126px)/1 Georgia,serif;letter-spacing:-.05em}
 h1 em,h1 sup{color:var(--warm)}
 h1 sup{font:normal .54em system-ui;margin-left:.1em}
 .intro p{font-size:clamp(16px,1.45vw,20px);max-width:69ch;line-height:1.48}
-#tour{background:#1c1f36;color:#fffaf1;border-radius:20px;padding:clamp(18px,3vw,36px);box-shadow:0 14px 28px -22px #11133199}
+.walk{background:#1c1f36;color:#fffaf1;border-radius:20px;padding:clamp(18px,3vw,36px);box-shadow:0 14px 28px -22px #11133199}
 .label{color:var(--peach)}
 .reset,dialog button,.zoom{border:0;color:inherit;background:transparent;padding:9px 2px;text-decoration:underline;text-underline-offset:4px}
 .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:12px 0 24px}
@@ -59,7 +59,14 @@ blockquote{margin:18px 0 10px;border-left:2px solid var(--peach);padding-left:14
 .save{color:var(--peach);display:inline-block;padding:6px 0}
 figure{min-width:0}
 figure img{display:block;width:100%;border-radius:10px}
-.enhanced figure img{cursor:zoom-in}
+.photo{border:0;display:block;padding:0;background:transparent;width:100%}
+a,button,button *,summary,summary *{cursor:pointer}
+button:hover,a:hover,summary:hover{text-decoration:underline;text-decoration-thickness:2px}
+.photo:hover{outline:2px solid var(--peach)}
+summary{padding:12px 4px}
+summary span{float:right;transition:transform .2s}
+details[open] summary span{transform:rotate(45deg)}
+details[open]>summary{background:#e8e5dc}
 figcaption,.note{font-size:13px}
 .note{margin-top:15px;border-top:1px solid #45485e;padding-top:15px}
 dialog{width:min(96vw,1240px);padding:12px;border:0;border-radius:14px;color:white;background:#191b32}
@@ -78,6 +85,15 @@ summary{font-weight:650}
 table{border-collapse:collapse;font-size:15px;width:100%;table-layout:fixed}
 td,th{border-bottom:1px solid var(--rule);text-align:left;padding:8px;vertical-align:top}
 footer{border-top:1px solid var(--rule);border-bottom:0}
+@media(min-width:1750px){
+  body{max-width:3100px}
+  main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:28px 3vw;align-items:start}
+  .intro{grid-column:1/-1;justify-content:start;grid-template-columns:auto auto;padding-bottom:0}
+  .walk{position:sticky;top:20px;margin-bottom:36px}
+  #guide{margin:0 auto 45px;max-width:76ch;min-width:0}
+  #guide h2:first-child{margin-top:0}
+  article p,blockquote{font-size:clamp(16px,0.7vw,20px);max-width:65ch}
+}
 @media(max-width:840px){
   .intro{display:block;padding:22px 0}.intro p{margin-top:12px}
   article:not([hidden]){display:flex;flex-direction:column;gap:18px;align-items:stretch}
@@ -87,7 +103,7 @@ footer{border-top:1px solid var(--rule);border-bottom:0}
 @media(max-width:540px){
   .steps{grid-template-columns:1fr 1fr;margin-bottom:18px}.steps span{display:inline;margin-right:.5em}
   header b,.label{font-size:11px}header{font-size:13px}.row{gap:6px}
-  #tour{margin:0 -1vw;padding:16px}td,th{padding:4px;font-size:13px}td code{font-size:12px}
+  .walk{margin:0 -1vw;padding:16px}td,th{padding:4px;font-size:13px}td code{font-size:12px}
 }
 </style>
 </head>
@@ -95,20 +111,21 @@ footer{border-top:1px solid var(--rule);border-bottom:0}
 <header><b>ReClip / Web tour</b><nav><a href="#quick-start">Setup</a><a href="https://github.com/pmarreck/reclip">GitHub ↗</a></nav></header>
 <main>
 <div class="intro"><h1>Re<em>Clip</em><sup>+</sup></h1>@@LEAD@@</div>
-<section id="tour" aria-label="Screenshot walkthrough">
+<div class="walk"><section id="tour" aria-label="Screenshot walkthrough">
 <div class="row"><span class="label">@@EPISODE@@</span><button class="reset" hidden>Reset</button></div>
 <nav class="steps" aria-label="Choose a step">@@STEPS@@</nav>
 <div aria-live="polite">@@CARDS@@</div>
-<p class="note">Choose a step to explore real screenshots with fictional data. No model runs, no media is fetched, and the tour saves no browser data.</p>
 </section>
+<p class="note">Choose a step to explore real screenshots with fictional data. No model runs, no media is fetched, and the tour saves no browser data.</p>
+</div>
 <section id="guide">
 @@GUIDE@@
 <details id="reference"><summary>Backend setup, CLI commands and troubleshooting</summary>
 @@REFERENCE@@
 </details>
+<details id="licenses"><summary>Licenses <span aria-hidden="true">＋</span></summary><pre>@@LICENSES@@</pre></details>
 </section>
 </main>
 <footer><a href="https://github.com/pmarreck/reclip/blob/main/LICENSE">MIT license</a><a href="#tour">Back to the tour ↑</a></footer>
-<dialog aria-label="Enlarged screenshot"><form method="dialog"><button>Close ×</button></form><img alt=""></dialog>
 <script>@@SCRIPT@@</script>
 </body></html>

@@ -38,7 +38,8 @@ const parts = {
   LEAD: markdown(md.split('\n\n')[1]),
   GUIDE: markdown(md.slice(md.indexOf('## Quick start'),md.indexOf('## Development'))),
   REFERENCE: markdown(read('site/reference.md')),
-  SCRIPT: read('site/tour.js'),
+  LICENSES: escape(read('licenses.txt')),
+  SCRIPT: read('Tour.js') + '\n;' + read('site/tour.js'),
   STEPS: steps.map(([id,label], i) =>
     `<a href="#${id}"><span>0${i+1}</span> ${label}</a>`).join('\n'),
   CARDS: steps.map(([id,label,heading,hint,caption]) => {
@@ -55,6 +56,12 @@ const parts = {
   }).join('\n')
 }
 const used = new Set()
+const landing = read('site/index.html').replace(/@@([A-Z]+)@@/g, (_,key) => {
+  if (key === 'LANDING') return read('Landing.js')
+  assert.ok(Object.hasOwn(parts,key))
+  return parts[key]
+})
+writeFileSync('index.html',landing)
 const html = read('site/page.html').replace(/@@([A-Z]+)@@/g, (_,key) => {
   used.add(key)
   return parts[key]

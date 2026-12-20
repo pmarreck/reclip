@@ -1,0 +1,188 @@
+// Browser contract for the real Flask template. Network requests never leave
+// this context. Every server mutation is a synthetic request to .invalid.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+export async function workspace(browser, files, defaults, out) {
+  const origin = 'https://fixture.invalid'
+  const url = origin + '/observatory/82-82?q=β'
+  const errors = []
+  const page = await browser.newPage({offline:true,serviceWorkers:'block',hasTouch:true,acceptDownloads:true})
+  page.on('pageerror', error=>errors.push(error.message))
+  page.on('requestfailed', request=>errors.push(request.url()))
+  page.on('console', m=>{ if(m.type()==='error') errors.push(m.text()) })
+  const calls = []
+  const replies = new Map(defaults)
+  let entries = []
+  let late
+  const paused = new Promise(resolve=>{late=resolve})
+  const prompt = {template:{system:'Default',user:'{input}'},tokens:[{name:'input',description:'Transcript'}],overridden:false}
+  const video = {title:'Night watch',formats:[{id:'v1',label:'1080p'},{id:'v2',label:'720p'}]}
+  const audio = Buffer.alloc(1644)
+  audio.write('RIFF'); audio.writeUInt32LE(audio.length-8,4); audio.write('WAVEfmt ',8)
+  audio.writeUInt32LE(16,16); audio.writeUInt16LE(1,20); audio.writeUInt16LE(1,22)
+  audio.writeUInt32LE(8000,24); audio.writeUInt32LE(16000,28); audio.writeUInt16LE(2,32); audio.writeUInt16LE(16,34)
+  audio.write('data',36); audio.writeUInt32LE(audio.length-44,40)
+  await page.route('**/*',async route=>{
+    const req = route.request()
+    const uri = new URL(req.url())
+    const path = uri.pathname
+    if (uri.origin===origin) {
+      if(files.has(path)) return route.fulfill({path:files.get(path)})
+      const body = req.postData() ? req.postDataJSON() : null
+      calls.push({path,body,method:req.method(),query:uri.searchParams})
+      const send = json=>route.fulfill({json})
+      if(path==='/api/cache/entries') return send({entries})
+      if(path==='/api/info'){
+        if(body.url.endsWith('/slow')) { await paused; return send({title:'Expired'}) }
+        if(body.url.endsWith('/bad')) return send({formats:[false],title:'Invalid'})
+        if(body.url.endsWith('/private')) return send({error:'Gallery authentication required: sign in\nHTTP Error 403'})
+        if(body.url.endsWith('/images')) return send({kind:'images',entry_hash:'abc',items:[{url:'/static/favicon.svg',filename:'sky.svg'}]})
+        return send(video)
+      }
+      if(path==='/api/prompt') return send(prompt)
+      if(path==='/api/download') return send({job_id:'native'})
+      if(path==='/api/status/native') return send({status:'done',filename:body?.filename||'night.webm'})
+      if(path==='/api/file/native') return route.fulfill({body:'original',contentType:'video/webm'})
+      if(path==='/api/speak' || path==='/api/speak/download') return route.fulfill({body:audio,contentType:'audio/wav'})
+      if(path==='/api/transcribe') return send({job_id:new URL(body.url).pathname.split('/').pop()})
+      if(path.startsWith('/api/status/')) return send({status:'done',text:'Transcript '+path.split('/').pop(),filename:'transcript.txt'})
+      if(path==='/api/playlist') return send({entries:Array.from({length:10},(_,i)=>({url:origin+'/job'+i,title:'Clip '+i}))})
+      if(path==='/api/cache/purge'){entries=[];return send({ok:true,removed:1,freed_mb:8})}
+      if(path.endsWith('/pin')){entries[0].pinned=body.pinned;return send({ok:true,pinned:body.pinned})}
+      if(path.endsWith('/reveal')) return send({ok:true})
+      if(path==='/api/settings') return send(req.method()==='GET'?{content:'MODEL=sample',path:'sample.ini'}:{ok:true})
+      if(replies.has(path)) return send(replies.get(path))
+    }
+    errors.push(req.url())
+    return route.abort()
+  })
+  const last = path => calls.filter(c=>c.path==='/api/'+path).at(-1)
+  const button = name => page.getByRole('button',{name,exact:true})
+  const input = page.locator('#urls')
+  const submit = async value=>{await input.fill(value);await input.press('Enter')}
+  const expectText = async value=>page.getByText(value,{exact:true}).first().waitFor()
+  const reset = async ()=>{await button('Reset').click();await page.locator('.card').first().waitFor({state:'detached'})}
+  await page.goto(origin)
+  await button('Settings').waitFor()
+  await page.getByRole('button',{name:'Fetch',exact:true}).waitFor()
+  assert.deepEqual(await page.evaluate(()=>Object.keys(Elm)),['Main'])
+  for (const width of [320,390,1360,3440]) {
+    await page.setViewportSize({width,height:width===3440?1440:900})
+    await submit('invalid')
+    await page.getByText(/Enter complete http/).waitFor()
+    await input.fill(url.replace('82-82?q=β','82-2'))
+    await input.press('ArrowLeft')
+    await input.press('8')
+    await input.press('Control+Home')
+    await input.press('Delete')
+    await input.press('h')
+    await input.press('Control+End')
+    await input.press('Backspace')
+    await input.press('2')
+    await page.keyboard.insertText('?q=β')
+    await input.press('Enter')
+    await expectText(video.title)
+    assert.equal(last('info').body.url,url)
+    assert.equal(await input.evaluate(el=>getComputedStyle(el).caretColor!=='transparent'),true)
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    assert.equal(await button('Diarize').getAttribute('title'),'Do an extra pass to identify individual speakers when there are more than 1.')
+    for(const el of await page.locator('button:enabled:visible,a:visible,summary:visible').all())
+      assert.equal(await el.evaluate(e=>getComputedStyle(e).cursor),'pointer')
+    await button('Audio').tap()
+    await page.locator('[data-format=audio][aria-pressed=true]').waitFor()
+    await button('Video').press('Space')
+    await button('720p').waitFor()
+    if(width===3440) assert.ok((await page.locator('.card').boundingBox()).width>1400)
+    await page.screenshot({path:out+'workspace-'+width+'.png',animations:'disabled'})
+    await reset()
+  }
+  await submit(origin+'/bad')
+  await page.getByText(/Unexpected server response/).waitFor()
+  assert.equal(await page.locator('.card').count(),0)
+  await submit(origin+'/private')
+  await page.getByText(/Gallery authentication required: sign in/).waitFor()
+  assert.ok(!(await page.locator('.errors').textContent()).includes('403'))
+  await submit(origin+'/slow')
+  await button('Stop').click()
+  await submit(url)
+  await expectText(video.title)
+  late()
+  await button('720p').click()
+  await button('Download').click()
+  await page.locator('a[download="night.webm"]').waitFor()
+  assert.equal(last('download').body.format_id,'v2')
+  assert.equal(last('download').body.format,'video')
+  for(const [name,key,path] of [['Diarize','speakers','diarize'],['Summarize','summarize','action/summarize']]){
+    await button('Edit '+name+' prompt').click()
+    await page.getByLabel('System',{exact:true}).fill('Use first names')
+    assert.equal(last('prompt').query.get('url'),url)
+    assert.equal(last('prompt').query.get('key'),key)
+    await button('Reset to default').click()
+    await page.locator('.prompt-editor textarea').first().waitFor()
+    await page.waitForFunction(()=>document.querySelector('.prompt-editor textarea')?.value==='Default')
+    assert.equal(last('prompt').method,'DELETE')
+    await page.getByLabel('User',{exact:true}).fill('Short: {input}')
+    await button('Run').click()
+    await page.locator('.copy-btn[data-op="'+key+'"]').waitFor()
+    assert.deepEqual(last(path).body.prompt,{system:'Default',user:'Short: {input}'})
+  }
+  await expectText('Summarize (diarized)')
+  await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{value:undefined});document.execCommand=cmd=>cmd==='copy'})
+  await page.locator('[data-op=summarize]').click()
+  await button('Copied!').waitFor()
+  assert.equal(await page.locator('[data-op=summarize]').textContent(),'Copied!')
+  assert.equal(await page.locator('[data-op=speakers]').textContent(),'Copy')
+  await button('Listen').last().click()
+  await button('WAV').waitFor()
+  assert.equal(last('speak').body.source,'summary-diarized')
+  const [wave] = await Promise.all([page.waitForEvent('download'),button('WAV').click()])
+  assert.equal(last('speak/download').body.format,'original')
+  assert.deepEqual(readFileSync(await wave.path()),audio)
+  await reset()
+  await submit(origin+'/images')
+  await page.locator('.image-grid img').waitFor()
+  assert.equal(await page.getByText('Download All (zip)').getAttribute('href'),'/api/download-all/abc')
+  await reset()
+  await submit(origin+'/playlist?list=10')
+  await button('Transcribe All').click()
+  await page.locator('.op-result-text').nth(9).waitFor()
+  assert.equal(new Set(await page.locator('.op-result-text').allTextContents()).size,10)
+  assert.equal(calls.filter(c=>c.path.startsWith('/api/status/job')).length,10)
+  assert.equal(await page.getByText('Expired').count(),0)
+  entries=[{url,title:'Audio only',entry_hash:'abc',has_audio:true,has_video:false,audio_format:'opus',size_mb:8}]
+  await page.reload()
+  await button('Download OPUS').click()
+  await page.locator('a[download="night.webm"]').waitFor()
+  assert.equal(last('download').body.format,'audio')
+  await page.locator('#clear-all-bar').getByText(/0 KB used.*1 GB free on disk/).waitFor()
+  await button('Pin').click()
+  await button('Pinned').waitFor()
+  await button('Open Folder').click()
+  await page.waitForFunction(()=>!document.querySelector('.cache-controls button').disabled)
+  await page.locator('#purge-count').fill('2')
+  await page.locator('#purge-unit').selectOption('weeks')
+  await button('Purge older').click()
+  await button('Confirm').click()
+  await page.getByText(/Purged 1/).waitFor()
+  assert.equal(last('cache/purge').body.older_than_days,14)
+  assert.equal(await page.getByText(/LRU eviction/).count(),0)
+  await button('Settings').click()
+  await page.locator('dialog[open] textarea').fill('MODEL=other')
+  await page.locator('dialog[open]').getByRole('button',{name:'Save'}).click()
+  await page.locator('dialog[open]').waitFor({state:'detached'})
+  assert.equal(last('settings').body.content,'MODEL=other')
+  assert.deepEqual(errors,[])
+  await page.close()
+  for(const javaScriptEnabled of [true,false]){
+    const fallback = await browser.newPage({offline:true,javaScriptEnabled})
+    await fallback.route('**/*',r=>{
+      const path=new URL(r.request().url()).pathname
+      return path==='/static/Main.js'|| !files.has(path) ? r.abort() : r.fulfill({path:files.get(path)})
+    })
+    await fallback.goto(origin)
+    await fallback.getByText(/bin\/reclip --help/).waitFor()
+    await fallback.close()
+  }
+  console.log('Workspace inputs, errors, jobs, prompts, downloads, settings, cache and fallback passed')
+}
