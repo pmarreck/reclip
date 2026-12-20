@@ -158,6 +158,12 @@
 
           dontBuild = true;
 
+          # Linux build sandboxes lack /usr/bin/env. Keep the checkout's
+          # portable shebang and resolve Bash only in the isolated test tree.
+          postPatch = ''
+            patchShebangs --build bin/reclip
+          '';
+
           checkPhase = ''
             export HOME=$TMPDIR
             export RECLIP_CONFIG_DIR=$TMPDIR/reclip-config

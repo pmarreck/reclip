@@ -2,6 +2,8 @@
 
 Turn a video link into a transcript you can search, a summary you can share, or a translation you can listen to. ReClip’s self-hosted web app and CLI can also save the original media without re-encoding it. Here’s how ReClip labels speakers and summarizes a fictional interview about meteor showers.
 
+[Explore the interactive screenshot walkthrough](https://pmarreck.github.io/reclip/README.html)
+
 ![ReClip web app showing Mira and Sol’s conversation and a summary of how to watch a meteor shower](docs/example.png)
 
 [Read the setup and command reference](site/reference.md)
