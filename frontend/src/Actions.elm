@@ -164,25 +164,26 @@ update serial msg state =
 buttons : (String -> Bool) -> List Action -> List (Html Msg)
 buttons busy actions =
     let
-        pair : Action -> List (Html Msg)
+        pair : Action -> Html Msg
         pair action =
-            [ button
-                [ class "card-dl-btn card-btn-alt"
-                , disabled (busy action.key)
-                , onClick (Choose action)
-                , title
-                    (if action.key == "speakers" then
-                        "Do an extra pass to identify individual speakers when there are more than 1."
+            span [ class "action-pair" ]
+                [ button
+                    [ class "card-dl-btn card-btn-alt"
+                    , disabled (busy action.key)
+                    , onClick (Choose action)
+                    , title
+                        (if action.key == "speakers" then
+                            "Do an extra pass to identify individual speakers when there are more than 1."
 
-                     else
-                        action.name
-                    )
+                         else
+                            action.name
+                        )
+                    ]
+                    [ text action.name ]
+                , button [ class "card-dl-btn card-btn-alt prompt-edit-btn", title ("Edit the " ++ action.name ++ " prompt for this video"), attribute "aria-label" ("Edit " ++ action.name ++ " prompt"), onClick (Edit action) ] [ text "✎" ]
                 ]
-                [ text action.name ]
-            , button [ class "card-dl-btn card-btn-alt prompt-edit-btn", title ("Edit the " ++ action.name ++ " prompt for this video"), attribute "aria-label" ("Edit " ++ action.name ++ " prompt"), onClick (Edit action) ] [ text "✎" ]
-            ]
     in
-    List.concatMap pair (Action "speakers" "Diarize" [] :: actions)
+    List.map pair (Action "speakers" "Diarize" [] :: actions)
 
 
 view : State a -> Html Msg

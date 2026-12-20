@@ -456,7 +456,11 @@
     #configFooter>button { margin-left:10px }
     #clear-all-bar,.cache-controls,.errors,.prompt-editor { font-size:.83rem; line-height:1.6 }
     .errors { white-space:pre-line; color:var(--error) }
-    .fetch-btn { background:#b64117 }
+    .fetch-btn { background:#b64117; min-width:max-content; white-space:nowrap; padding-inline:14px }
+    .action-pair { display:inline-flex; align-items:stretch; max-width:100%; gap:2px }
+    .action-pair .prompt-edit-btn { margin-left:0; flex:none }
+    .action-pair button:first-child { min-width:0 }
+    .controls>.pill { padding-inline:10px }
     a,button:enabled,summary,summary *,select { cursor:pointer }
     button:hover:enabled,summary:hover,a:hover { text-decoration:underline }
     button:disabled { cursor:not-allowed; opacity:.5 }

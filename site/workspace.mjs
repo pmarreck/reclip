@@ -86,6 +86,19 @@ export async function workspace(browser, files, defaults, out) {
     assert.equal(last('info').body.url,url)
     assert.equal(await input.evaluate(el=>getComputedStyle(el).caretColor!=='transparent'),true)
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    assert.equal(await button('Fetch').evaluate(el=>{
+      const range=document.createRange()
+      range.selectNodeContents(el)
+      return range.getClientRects().length
+    }),1,'Fetch must fit on one line')
+    const edits=page.locator('.prompt-edit-btn')
+    assert.ok(await edits.count() > 1)
+    assert.ok(await edits.evaluateAll(icons=>icons.every(icon=>{
+      const action=icon.previousElementSibling
+      if(!action || action.tagName!=='BUTTON') return false
+      const first=action.getBoundingClientRect(),second=icon.getBoundingClientRect()
+      return Math.abs(first.y-second.y)<1 && Math.abs(first.right-second.left)<6
+    })),'each edit button belongs on the same row as its action')
     assert.equal(await button('Diarize').getAttribute('title'),'Do an extra pass to identify individual speakers when there are more than 1.')
     for(const el of await page.locator('button:enabled:visible,a:visible,summary:visible').all())
       assert.equal(await el.evaluate(e=>getComputedStyle(e).cursor),'pointer')
