@@ -1,4 +1,4 @@
-module Main exposing (main)
+module Main exposing (FetchState, Model, Msg, main)
 
 import Actions
 import Api
@@ -19,10 +19,11 @@ import Media exposing (Format(..), Media)
 import Settings
 import Task
 import Time
+import Updates
 
 
 type alias Model =
-    { draft : String, format : Format, error : String, fetch : FetchState, queue : List String, top : Int, cards : Dict Int Card, order : List Int, registry : Actions.Registry, settings : Settings.State, library : Library.State, revision : Int, now : Float }
+    { draft : String, format : Format, error : String, fetch : FetchState, queue : List String, top : Int, cards : Dict Int Card, order : List Int, registry : Actions.Registry, settings : Settings.State, library : Library.State, revision : Int, now : Float, updates : Updates.State }
 
 
 type FetchState
@@ -45,24 +46,38 @@ type Msg
     | Listed Int (Result Api.Problem (List ( String, Media, Media.Cache )))
     | Registered (Result Api.Problem Actions.Registry)
     | Clock Time.Posix
+    | AppUpdate Updates.Msg
 
 
-main : Program () Model Msg
+main : Program D.Value Model Msg
 main =
-    Browser.element { init = init, update = update, view = view, subscriptions = always (Device.events DeviceEvent) }
+    Browser.element { init = init, update = update, view = view, subscriptions = subscriptions }
 
 
-init : () -> ( Model, Cmd Msg )
-init () =
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    Sub.batch [ Device.events DeviceEvent, Sub.map AppUpdate (Updates.subscriptions model.updates) ]
+
+
+working : Model -> Bool
+working model =
+    model.fetch /= Idle || List.any (\card -> List.any Job.pending (Dict.values card.jobs)) (Dict.values model.cards)
+
+
+init : D.Value -> ( Model, Cmd Msg )
+init flags =
     let
+        ( updates, check ) =
+            Updates.init flags
+
         ( settings, configCmd ) =
             Settings.init
 
         ( library, libraryCmd ) =
             Library.init
     in
-    ( Model "" Video "" Idle [] 0 Dict.empty [] (Actions.Registry [] "") settings library 0 0
-    , Cmd.batch [ Cmd.map Configure configCmd, Cmd.map Cache libraryCmd, entries 0, Api.get "actions" Actions.registry Registered, Task.perform Clock Time.now ]
+    ( Model "" Video "" Idle [] 0 Dict.empty [] (Actions.Registry [] "") settings library 0 0 updates
+    , Cmd.batch [ Cmd.map AppUpdate check, Cmd.map Configure configCmd, Cmd.map Cache libraryCmd, entries 0, Api.get "actions" Actions.registry Registered, Task.perform Clock Time.now ]
     )
 
 
@@ -263,6 +278,13 @@ update msg model =
                 Ok ( key, op, ( serial, reply ) ) ->
                     change key (Card.Reply op serial reply) model
 
+        AppUpdate event ->
+            let
+                ( updates, cmd ) =
+                    Updates.update (working model) event model.updates
+            in
+            ( { model | updates = updates }, Cmd.map AppUpdate cmd )
+
         Configure event ->
             let
                 ( settings, cmd ) =
@@ -377,6 +399,7 @@ view model =
                     )
                 ]
             , Html.map Configure (Settings.view model.settings)
+            , Html.map AppUpdate (Updates.view (working model) model.updates)
             ]
         , div [ class "results" ]
             [ Html.map Cache (Library.view (List.length (List.filter (\card -> card.cache /= Nothing) cards)) model.library)

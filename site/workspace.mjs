@@ -14,6 +14,7 @@ export async function workspace(browser, files, defaults, out) {
   const calls = []
   const replies = new Map(defaults)
   let entries = []
+  let holdStatus
   let late
   const paused = new Promise(resolve=>{late=resolve})
   const prompt = {template:{system:'Default',user:'{input}'},tokens:[{name:'input',description:'Transcript'}],overridden:false}
@@ -46,7 +47,10 @@ export async function workspace(browser, files, defaults, out) {
       }
       if(path==='/api/prompt') return send(prompt)
       if(path==='/api/download') return send({job_id:'native'})
-      if(path==='/api/status/native') return send({status:'done',filename:body?.filename||'night.webm'})
+      if(path==='/api/status/native'){
+        if(holdStatus) await holdStatus
+        return send({status:'done',filename:body?.filename||'night.webm'})
+      }
       if(path==='/api/file/native') return route.fulfill({body:'original',contentType:'video/webm'})
       if(path==='/api/speak' || path==='/api/speak/download') return route.fulfill({body:audio,contentType:'audio/wav'})
       if(path==='/api/transcribe') return send({job_id:new URL(body.url).pathname.split('/').pop()})
@@ -225,6 +229,40 @@ export async function workspace(browser, files, defaults, out) {
   await page.locator('dialog[open]').getByRole('button',{name:'Save'}).click()
   await page.locator('dialog[open]').waitFor({state:'detached'})
   assert.equal(last('settings').body.content,'MODEL=other')
+  // An installed app may resume without a navigation. Check the served
+  // release again on visibility, but never interrupt a job or reload silently.
+  assert.equal(last('version').method,'GET')
+  const check = button('Check for updates')
+  await check.click()
+  await expectText('ReClip+ is up to date.')
+  replies.set('/api/version',{})
+  await check.click()
+  await page.getByText(/Couldn’t check for updates/).waitFor()
+  let finish
+  holdStatus = new Promise(resolve=>{finish=resolve})
+  await submit(url)
+  const pending = page.waitForRequest(req=>new URL(req.url()).pathname==='/api/status/native')
+  await button('Download').click()
+  await pending
+  replies.set('/api/version',{version:'next-release'})
+  await input.fill('unsaved draft')
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  const reload = button('Reload to update')
+  await reload.waitFor()
+  assert.ok(await reload.isDisabled())
+  assert.equal(await input.inputValue(),'unsaved draft')
+  finish()
+  await page.locator('a[download="night.webm"]').waitFor()
+  assert.ok(await reload.isEnabled())
+  assert.equal(await input.inputValue(),'unsaved draft')
+  replies.set('/api/version',defaults.get('/api/version'))
+  const loaded = page.waitForEvent('load')
+  await reload.click()
+  await loaded
+  await check.waitFor()
+  assert.equal(await input.inputValue(),'')
+  await check.click()
+  await expectText('ReClip+ is up to date.')
   assert.deepEqual(errors,[])
   await page.close()
   for(const javaScriptEnabled of [true,false]){

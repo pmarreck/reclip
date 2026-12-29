@@ -24,7 +24,7 @@ export async function checkPorts(browser) {
     }
   }
   const examples = {
-    Main:{ports:['device','events']},
+    Main:{flags:'fixture-version',ports:['device','events']},
     Landing:{flags:{query:'?demo=1',fragment:'#fetch'},ports:['redirect']},
     Tour:{flags:{episode:'Sample',title:'Test',slides:[],hash:''},ports:['present','locationChanged']}
   }

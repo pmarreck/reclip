@@ -104,6 +104,10 @@
           ln -s ${web}/Main.js static/Main.js
           ln -s ${./static/device.js} static/device.js
           ln -s ${./static/favicon.svg} static/favicon.svg
+          ln -s ${./static/app.webmanifest} static/app.webmanifest
+          ln -s ${./static/icon-180.png} static/icon-180.png
+          ln -s ${./static/icon-192.png} static/icon-192.png
+          ln -s ${./static/icon-512.png} static/icon-512.png
           ln -s ${web} web
           ln -s ${./frontend} frontend
           cp ${./site/ports.mjs} site/ports.mjs

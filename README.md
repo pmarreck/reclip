@@ -20,6 +20,12 @@ cd reclip
 
 Open [localhost:8899](http://localhost:8899). Paste a media URL, choose **Video** or **Audio**, then select **Fetch**. Pick a quality if offered and choose **Download**. Downloads work without a model. ReClip uses [yt-dlp](https://github.com/yt-dlp/yt-dlp) for media and [gallery-dl](https://github.com/mikf/gallery-dl) for supported image galleries.
 
+### On iPhone
+
+Open your private ReClip server address in Safari. Tap **Share → Add to Home Screen**, leave **Open as Web App** on if shown, then tap **Add**. Your phone needs a connection to the server to use ReClip.
+
+ReClip checks for updates on launch, when you return to the app and every 15 minutes while it’s visible. You can also tap **Check for updates** below the URL form. When an update is available, finish your work and tap **Reload to update**. Reloading clears unsaved edits.
+
 ## Work with speech
 
 For **Transcribe**, configure an OpenAI-compatible speech endpoint. **Diarize** adds speaker turns. **Summarize**, **Translate** and **Counterargue** need a chat endpoint. They use speaker labels if already cached. **Listen** needs a speech synthesis endpoint and produces WAV audio.

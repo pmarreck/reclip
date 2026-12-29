@@ -4,10 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ReClip — Free Media Downloader</title>
+  <link rel="manifest" href="/static/app.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ReClip+">
+  <meta name="theme-color" content="#f4f1eb">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <meta name="description" content="Download original media, transcribe speakers and translate notes on your ReClip server.">
   <style>
     :root {
+      --mono: "Berkeley Mono", ui-monospace, monospace;
       --bg: #f4f1eb;
       --fg: #3a3a38;
       --accent: #e85d2a;
@@ -24,7 +31,7 @@
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
     body {
-      font-family: 'DM Mono', monospace;
+      font-family: var(--mono);
       background: var(--bg);
       color: var(--fg);
       min-height: 100vh;
@@ -88,7 +95,7 @@
       border-radius: var(--radius);
       background: var(--card);
       color: var(--fg);
-      font-family: 'DM Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.88rem;
       outline: none;
       resize: none;
@@ -124,7 +131,7 @@
     }
     .pill {
       padding: 9px 18px;
-      font-family: 'DM Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.76rem;
       border: none;
       background: transparent;
@@ -144,7 +151,7 @@
       border-radius: 10px;
       background: var(--accent);
       color: #fff;
-      font-family: 'DM Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.82rem;
       font-weight: 500;
       cursor: pointer;
@@ -240,7 +247,7 @@
       border-radius: 7px;
       background: var(--fg);
       color: var(--bg);
-      font-family: 'DM Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.7rem;
       font-weight: 500;
       cursor: pointer;
@@ -269,12 +276,12 @@
     .prompt-editor textarea {
       width: 100%; box-sizing: border-box; padding: 6px 8px; resize: vertical;
       border: 1.5px solid var(--card-border); border-radius: 7px;
-      font-family: 'DM Mono', monospace; font-size: 0.68rem; line-height: 1.45;
+      font-family: var(--mono); font-size: 0.68rem; line-height: 1.45;
       background: var(--card); color: var(--fg);
     }
     .prompt-tokens { display: flex; flex-wrap: wrap; gap: 4px; }
     .prompt-token {
-      font-family: 'DM Mono', monospace; font-size: 0.62rem; padding: 1px 6px;
+      font-family: var(--mono); font-size: 0.62rem; padding: 1px 6px;
       border: 1px solid var(--card-border); border-radius: 5px; color: var(--fg); cursor: help;
     }
 
@@ -322,7 +329,7 @@
       border-radius: 6px;
       background: transparent;
       color: var(--muted);
-      font-family: 'DM Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.65rem;
       cursor: pointer;
       transition: all 0.2s;
@@ -370,7 +377,7 @@
       font-size: 1.4rem;
       cursor: pointer;
       color: var(--muted);
-      font-family: 'DM Mono', monospace;
+      font-family: var(--mono);
     }
     .modal-body {
       padding: 18px 24px;
@@ -389,7 +396,7 @@
       border-radius: 8px;
       background: var(--bg);
       color: var(--fg);
-      font-family: 'DM Mono', monospace;
+      font-family: var(--mono);
       font-size: 0.75rem;
       line-height: 1.5;
       resize: vertical;
@@ -454,6 +461,15 @@
     .hint,.card-meta,.card-dl-btn,.prompt-editor label,.op-result-label { font-size:.79rem }
     #configFooter { margin-top:16px; text-align:left; text-transform:none }
     #configFooter>button { margin-left:10px }
+    .app-updates { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:12px 0 18px; font-size:.83rem; line-height:1.5 }
+    .app-updates button { min-height:40px }
+    @media (display-mode:standalone) {
+      .page { padding-bottom:calc(44px + env(safe-area-inset-bottom)) }
+    }
+    @media (pointer:coarse) {
+      #urls, input, select, textarea { font-size:16px }
+      .app-updates button { min-height:44px }
+    }
     #clear-all-bar,.cache-controls,.errors,.prompt-editor { font-size:.83rem; line-height:1.6 }
     .errors { white-space:pre-line; color:var(--error) }
     .fetch-btn { background:#b64117; min-width:max-content; white-space:nowrap; padding-inline:14px }
@@ -516,15 +532,18 @@
       Vimeo &middot; Twitch &middot; Dailymotion &middot; SoundCloud &middot; Loom &middot; Streamable<br>
       Pinterest &middot; Tumblr &middot; Threads &middot; LinkedIn &middot; 1000+ more<br>
       <a href="/static/licenses.txt">Licenses</a>
+      · <a href="https://usgraphics.com/products/berkeley-mono" rel="noreferrer">Berkeley Mono</a> by U.S. Graphics Company
     </div>
   </div>
 
-  <script src="{{ url_for('static', filename='Main.js') }}"></script>
-  <script src="{{ url_for('static', filename='device.js') }}"></script>
+  {# A service started before update checks may still render this template. #}
+  {% set version = version|default("") %}
+  <script src="{{ url_for('static', filename='Main.js', v=version) }}"></script>
+  <script src="{{ url_for('static', filename='device.js', v=version) }}"></script>
   <script>
     try {
       if (typeof connect !== 'function') throw Error('Device adapter unavailable')
-      connect(Elm.Main.init({node:document.getElementById('reclip')} ).ports)
+      connect(Elm.Main.init({node:document.getElementById('reclip'),flags:{{ version|tojson }}}).ports)
     } catch {
       document.getElementById('startup')?.prepend('Could not load ReClip. Reload to try again. ')
     }

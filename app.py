@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 from functools import wraps
+from pathlib import Path
 from urllib.parse import urlparse
 from flask import Flask, request, jsonify, send_file, render_template, Response
 
@@ -1070,9 +1071,42 @@ def _run_diarize(job_id, url):
         _log("diarize", "ERROR: %s", e)
 
 
+# Python changes take effect at process startup. The page and its assets
+# can change underneath a running service, including in a checkout without Git.
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+_server_code = hashlib.sha256()
+for _source in sorted(Path(__file__).parent.glob("*.py")):
+    _server_code.update(_source.name.encode())
+    _server_code.update(_source.read_bytes())
+
+
+def _workspace_version():
+    digest = _server_code.copy()
+    template, _, _ = app.jinja_env.loader.get_source(app.jinja_env, "index.html")
+    digest.update(template.encode())
+    for name in ("Main.js", "device.js", "app.webmanifest", "icon-180.png",
+                 "icon-192.png", "icon-512.png", "favicon.svg"):
+        asset = Path(app.static_folder) / name
+        try:
+            digest.update(asset.read_bytes())
+        except FileNotFoundError:
+            # Keep the HTML startup diagnostic available during a partial update.
+            digest.update(name.encode())
+    return digest.hexdigest()[:24]
+
+
+@app.get("/api/version")
+def workspace_version():
+    response = jsonify(version=_workspace_version())
+    response.cache_control.no_store = True
+    return response
+
+
 @app.route("/")
 def index():
-    return render_template("index.html")
+    response = Response(render_template("index.html", version=_workspace_version()), mimetype="text/html")
+    response.cache_control.no_store = True
+    return response
 
 
 def _info_images(url):

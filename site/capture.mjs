@@ -18,9 +18,10 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   const files = new Map([
     ['/', 'index.html'], ['/api/actions', 'actions.json'],
-    ...['Main.js','device.js','favicon.svg'].map(name => ['/static/' + name, 'static/' + name])
+    ...['Main.js','device.js','favicon.svg','app.webmanifest','icon-180.png','icon-192.png','icon-512.png'].map(name => ['/static/' + name, 'static/' + name])
   ])
   const responses = new Map([
+    ['/api/version', {version:readFileSync('index.html','utf8').match(/flags:"([a-f0-9]+)"/)[1]}],
     ['/api/config', {cache:{location:'Sample workspace', used_mb:0, disk_free_mb:1024, entry_count:0},stt_host:'sample.invalid',llm_host:'sample.invalid'}], ['/api/service', {platform:'linux', supported:true,installed:false,running:false,is_running_as_service:false}], ['/api/cache/stats', {used_mb:0,disk_free_mb:1024}],
     ['/api/cache/entries', {entries: []}],
     ['/api/info', {title: sample.title, uploader: sample.uploader, duration: sample.duration, thumbnail}],
