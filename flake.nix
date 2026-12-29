@@ -111,14 +111,18 @@
           cp ${./site/capture.mjs} site/capture.mjs
           cp ${./site/example.json} site/example.json
           cp ${./site/night.svg} site/night.svg
+          mkdir tests
+          cp ${./tests/__init__.py} tests/__init__.py
+          cp ${./tests/test_ui_template.py} tests/test_ui_template.py
           python - <<'PY'
           from app import app
           from pathlib import Path
+          from tests.test_ui_template import render_after_upgrade
           with app.test_client() as client:
-              for path, name in [("/", "index.html"), ("/api/actions", "actions.json")]:
-                  response = client.get(path)
-                  assert response.status_code == 200
-                  Path(name).write_bytes(response.data)
+              Path("index.html").write_bytes(render_after_upgrade(client).data)
+              actions = client.get("/api/actions")
+              assert actions.status_code == 200
+              Path("actions.json").write_bytes(actions.data)
           PY
           node site/capture.mjs
         '';

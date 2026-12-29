@@ -163,8 +163,27 @@ export async function workspace(browser, files, defaults, out) {
   assert.equal(new Set(await page.locator('.op-result-text').allTextContents()).size,10)
   assert.equal(calls.filter(c=>c.path.startsWith('/api/status/job')).length,10)
   assert.equal(await page.getByText('Expired').count(),0)
-  entries=[{url,title:'Audio only',entry_hash:'abc',has_audio:true,has_video:false,audio_format:'opus',size_mb:8}]
+  // A freshly loaded page from a warm worker must support both workflows
+  // together. A successful HTTP response alone missed a stale script reference.
+  entries=[{url:origin+'/saved',title:'Audio only',entry_hash:'abc',has_audio:true,has_video:false,audio_format:'opus',size_mb:8}]
   await page.reload()
+  await expectText('Audio only')
+  for (const width of [320,390,1200,1360,3440]) {
+    await page.setViewportSize({width,height:900})
+    const form = await page.locator('.input-section').boundingBox()
+    const history = await page.locator('.results').boundingBox()
+    assert.ok(form.y + form.height <= history.y, `URL form must sit above history at ${width}px`)
+  }
+  await input.fill(url)
+  await button('Fetch').click()
+  await expectText(video.title)
+  await button('Download').click()
+  await page.locator('a[download="night.webm"]').waitFor()
+  assert.equal(last('download').body.url,url)
+  assert.equal(last('download').body.format,'video')
+  await expectText('Audio only')
+  await button('Reset').click()
+  await page.locator('a[download="night.webm"]').waitFor({state:'detached'})
   await button('Download OPUS').click()
   await page.locator('a[download="night.webm"]').waitFor()
   assert.equal(last('download').body.format,'audio')

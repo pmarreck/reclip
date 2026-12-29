@@ -37,6 +37,9 @@ from media_formats import (
 from transcription_chunks import transcribe_preserving_audio
 
 app = Flask(__name__)
+# The service can outlive a checkout update. Read the workspace template
+# from disk on each page load, just like the scripts it references.
+app.jinja_options = {**app.jinja_options, "cache_size": 0}
 DOWNLOAD_DIR = os.path.join(os.path.dirname(__file__), "downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
