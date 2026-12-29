@@ -8,7 +8,7 @@ import Url
 
 
 type Output
-    = File String String
+    = File String String (Maybe String)
     | Written String String String
     | Sound String String
 
@@ -154,7 +154,9 @@ decodeStatus key job =
                 case status of
                     "done" ->
                         if key == "download" then
-                            D.map (File job >> Finished) (field "filename" string)
+                            D.map2 (\file hash -> Finished (File job file hash))
+                                (field "filename" string)
+                                (D.maybe (field "video_hash" string))
 
                         else if String.startsWith "speech:" key then
                             D.map (\file -> Finished (Sound ("/api/file/" ++ Url.percentEncode job) file)) (field "filename" string)

@@ -32,7 +32,7 @@ suite =
         , test "old request ID ignored" <| \_ -> drive [ Received 1 done ] |> Expect.equal (Polling 2 "clip" 0)
         , test "done stays terminal" <|
             \_ ->
-                drive [ Received 2 done, Tick 2, Received 2 (Err Api.Transport) ] |> Expect.equal (Complete (Job.File "clip" "clip.webm"))
+                drive [ Received 2 done, Tick 2, Received 2 (Err Api.Transport) ] |> Expect.equal (Complete (Job.File "clip" "clip.webm" Nothing))
         , test "malformed formats fail even though optional" <|
             \_ ->
                 D.decodeString Media.decoder """{"title":"Night","formats":[{"label":true}]}""" |> Expect.err
@@ -56,7 +56,7 @@ suite =
 
 done : Result Api.Problem Progress
 done =
-    Ok (Finished (Job.File "clip" "clip.webm"))
+    Ok (Finished (Job.File "clip" "clip.webm" Nothing))
 
 
 drive : List Msg -> Status

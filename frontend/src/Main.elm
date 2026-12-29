@@ -23,7 +23,7 @@ import Updates
 
 
 type alias Model =
-    { draft : String, format : Format, error : String, fetch : FetchState, queue : List String, top : Int, cards : Dict Int Card, order : List Int, registry : Actions.Registry, settings : Settings.State, library : Library.State, revision : Int, now : Float, updates : Updates.State }
+    { draft : String, format : Format, error : String, fetch : FetchState, queue : List String, top : Int, cards : Dict Int Card, order : List Int, registry : Actions.Registry, settings : Settings.State, library : Library.State, revision : Int, now : Float, updates : Updates.State, videoFailed : Bool }
 
 
 type FetchState
@@ -47,6 +47,7 @@ type Msg
     | Registered (Result Api.Problem Actions.Registry)
     | Clock Time.Posix
     | AppUpdate Updates.Msg
+    | VideoFailed Bool
 
 
 main : Program D.Value Model Msg
@@ -75,7 +76,7 @@ init flags =
         ( updates, check ) =
             Updates.init flags
     in
-    ( Model "" Video "" Idle [] 0 Dict.empty [] (Actions.Registry [] "") Settings.init Library.init 0 0 updates
+    ( Model "" Video "" Idle [] 0 Dict.empty [] (Actions.Registry [] "") Settings.init Library.init 0 0 updates False
     , Cmd.batch [ Cmd.map AppUpdate check, entries 0, Api.get "actions" Actions.registry Registered, Task.perform Clock Time.now ]
     )
 
@@ -189,6 +190,9 @@ change key event model =
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
+        VideoFailed failed ->
+            ( { model | videoFailed = failed }, Cmd.none )
+
         Edit draft ->
             ( { model | draft = draft, error = "" }, Cmd.none )
 
@@ -394,6 +398,22 @@ results format actions library now platform byId order =
         ]
 
 
+player : Bool -> Html Msg
+player failed =
+    Html.node "dialog"
+        [ id "playback", attribute "aria-label" "Video player", Html.Events.on "close" (D.succeed (VideoFailed False)) ]
+        [ Html.video
+            [ Html.Attributes.controls True, attribute "preload" "none", Html.Events.on "error" (D.succeed (VideoFailed True)) ]
+            []
+        , Html.form [ attribute "method" "dialog" ] [ button [ class "pill" ] [ text "Close" ] ]
+        , if failed then
+            p [ attribute "role" "alert" ] [ text "This video couldn’t play here. Try saving the file and opening it in another player." ]
+
+          else
+            text ""
+        ]
+
+
 view : Model -> Html Msg
 view model =
     let
@@ -456,4 +476,5 @@ view model =
             , Html.Lazy.lazy3 updateStatus model.updates model.fetch model.cards
             ]
         , Html.Lazy.lazy7 results model.format model.registry.actions model.library model.now (Settings.platform model.settings) model.cards model.order
+        , Html.Lazy.lazy player model.videoFailed
         ]

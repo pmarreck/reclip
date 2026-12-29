@@ -19,6 +19,46 @@ async function copyText(text) {
   }
 }
 
+// Keep play() and fullscreen in the originating click, including keyboard
+// activation. Waiting for metadata or a port round trip can lose Safari's gesture.
+function playPreview(event) {
+  const trigger = event.target.closest?.('button[data-playback]')
+  if (!trigger) return
+  const dialog = document.querySelector('#playback')
+  if (dialog.open) return
+  const video = dialog.querySelector('video')
+  const session = new AbortController()
+  const options = {signal:session.signal}
+  function exit() {
+    if (!video.error) dialog.close()
+  }
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) exit()
+  }, options)
+  video.addEventListener('webkitendfullscreen', exit, options)
+  video.addEventListener('error', () => {
+    // Reveal the Elm error and Close button even after entering fullscreen.
+    if (document.fullscreenElement === video) document.exitFullscreen().catch(() => {})
+    else if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen()
+  }, options)
+  dialog.addEventListener('close', () => {
+    session.abort()
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+  }, options)
+  dialog.showModal()
+  video.src = trigger.dataset.playback
+  // iPhone can enter its native player on play() when playsinline is absent.
+  // If either request is denied, the full-window dialog has native controls.
+  video.play().catch(() => {})
+  if (document.fullscreenEnabled && video.requestFullscreen)
+    video.requestFullscreen().catch(() => {})
+  else if (video.webkitEnterFullscreen) {
+    try { video.webkitEnterFullscreen() } catch {}
+  }
+}
+
 function connect({device,events}) {
   const lifetime = new AbortController()
   const blobs = new Set()
@@ -70,6 +110,7 @@ function connect({device,events}) {
     } catch (error) { reply({ok:false,error:error.message}) }
   }
   device.subscribe(run)
+  addEventListener('click', playPreview, {signal:lifetime.signal})
   addEventListener('pagehide', event => {
     if (event.persisted) return
     lifetime.abort()

@@ -976,6 +976,10 @@ class TestDownloadCaching:
             assert app.jobs[job["job_id"]]["status"] == "done"
             [entry] = client.get("/api/cache/entries").get_json()["entries"]
             assert entry["thumbnail"] == (extra["thumbnail"] or preview)
+            status = client.get("/api/status/" + job["job_id"]).get_json()
+            assert status["video_hash"] == (entry["entry_hash"] if kind == "video" else None)
+            with client.get("/api/file/" + job["job_id"]) as saved:
+                assert saved.headers["Content-Disposition"].startswith("attachment")
 
     def test_legacy_video_preview_uses_local_media(self, client, tmp_cache):
         import app

@@ -407,7 +407,7 @@ downloadView card format =
                 " " ++ Media.label file ""
     in
     case Dict.get download card.jobs of
-        Just (Complete (File job file)) ->
+        Just (Complete (File job file _)) ->
             div [] [ a [ class "card-dl-btn done", href ("/api/file/" ++ Url.percentEncode job), Html.Attributes.download file ] [ text ("Save" ++ suffix file) ], text (" " ++ file) ]
 
         Just state ->
@@ -441,28 +441,60 @@ downloadView card format =
                 ]
 
 
-preview : Card -> String -> Html Msg
-preview card thumbnail =
+videoHash : Card -> Maybe String
+videoHash card =
+    case Dict.get download card.jobs of
+        Just (Complete (File _ _ (Just hash))) ->
+            Just hash
+
+        _ ->
+            card.cache
+                |> Maybe.andThen
+                    (\cache ->
+                        if cache.video then
+                            Just cache.hash
+
+                        else
+                            Nothing
+                    )
+
+
+preview : Card -> String -> String -> Html Msg
+preview card title thumbnail =
     let
-        sources : List String
-        sources =
-            case card.cache of
-                Just cache ->
-                    if cache.video then
-                        [ thumbnail, "/api/cache/entry/" ++ Url.percentEncode cache.hash ++ "/preview" ]
+        poster : List String -> Html Msg
+        poster sources =
+            case List.filter (\url -> url /= "" && not (Set.member url card.failedPreviews)) sources of
+                source :: _ ->
+                    img [ src source, alt "", attribute "loading" "lazy", attribute "referrerpolicy" "no-referrer", on "error" (D.succeed (PreviewFailed source)) ] []
 
-                    else
-                        [ thumbnail ]
-
-                Nothing ->
-                    [ thumbnail ]
+                [] ->
+                    text ""
     in
-    case List.filter (\url -> url /= "" && not (Set.member url card.failedPreviews)) sources of
-        source :: _ ->
-            img [ src source, alt "", attribute "loading" "lazy", attribute "referrerpolicy" "no-referrer", on "error" (D.succeed (PreviewFailed source)) ] []
+    case videoHash card of
+        Just hash ->
+            let
+                base : String
+                base =
+                    "/api/cache/entry/" ++ Url.percentEncode hash
+            in
+            button
+                [ class "card-thumb"
+                , attribute "aria-label"
+                    ("Play fullscreen · "
+                        ++ (if title == "" then
+                                card.url
 
-        [] ->
-            div [ class "no-thumb" ] [ text "▶" ]
+                            else
+                                title
+                           )
+                    )
+                , attribute "data-playback" (base ++ "/video")
+                ]
+                [ poster [ thumbnail, base ++ "/preview" ] ]
+
+        Nothing ->
+            div [ class "card-thumb" ] [ poster [ thumbnail ] ]
 
 
 view : Format -> List Actions.Action -> Card -> Html Msg
@@ -506,7 +538,7 @@ view chosen actions card =
                         [ text q.label ]
             in
             div [ class "media" ]
-                [ div [ class "card-thumb" ] [ preview card clip.thumbnail ]
+                [ preview card clip.title clip.thumbnail
                 , div [ class "card-body" ]
                     [ div [ class "card-title" ]
                         [ text

@@ -872,6 +872,8 @@ def _run_download(job_id, url, format_choice, format_id):
                         cache._write_meta(url, {"thumbnail": job["thumbnail"]})
                 except (OSError, ValueError):
                     pass
+            if format_choice == "video":
+                job["video_hash"] = cache_key(url)
             _complete_download_job(job, cached_artifact)
             return
 
@@ -943,6 +945,8 @@ def _run_download(job_id, url, format_choice, format_id):
         try:
             kind = "audio" if format_choice == "audio" else "video"
             cache.write_file(url, kind + os.path.splitext(chosen)[1], chosen)
+            if kind == "video":
+                job["video_hash"] = cache_key(url)
             meta = {"url": url, "title": job.get("title", ""), "fetched_at": time.time()}
             if job.get("thumbnail"):
                 meta["thumbnail"] = job["thumbnail"]
@@ -1345,6 +1349,7 @@ def check_status(job_id):
         "error": job.get("error"),
         "filename": job.get("filename"),
         "media_format": job.get("media_format"),
+        "video_hash": job.get("video_hash"),
         "type": job.get("type", "media"),
         "text": job.get("text"),
     })
@@ -1415,24 +1420,45 @@ def cache_entries():
 _preview_slots = threading.BoundedSemaphore(2)
 
 
+# @big_o {"function":"app._cached_video_path","id":"cached_video_path","n":"files in cache","work":"fixed candidate probes","model":"O(1)"}
+def _cached_video_path(entry_hash):
+    if not cache._is_safe_hash(entry_hash):
+        return None
+    folder = os.path.join(cache.cache_dir, entry_hash)
+    if os.path.islink(folder):
+        return None
+    for name in VIDEO_CACHE_FILENAMES:
+        path = os.path.join(folder, name)
+        if not os.path.islink(path) and os.path.isfile(path):
+            return path
+    return None
+
+
+@app.get("/api/cache/entry/<entry_hash>/video")
+def cached_video(entry_hash):
+    """Let the browser seek in the original container without starting a job."""
+    path = _cached_video_path(entry_hash)
+    if not path:
+        return "", 404
+    try:
+        response = send_file(path, conditional=True)
+    except FileNotFoundError:
+        return "", 404
+    response.cache_control.private = True
+    response.accept_ranges = "bytes"
+    return response
+
+
 @app.get("/api/cache/entry/<entry_hash>/preview")
 def cached_video_preview(entry_hash):
     """Render a small local frame when the original poster is missing or expired."""
-    if not cache._is_safe_hash(entry_hash):
-        return "", 404
-    folder = os.path.join(cache.cache_dir, entry_hash)
-    if os.path.islink(folder):
-        return "", 404
-    for name in VIDEO_CACHE_FILENAMES:
-        path = os.path.join(folder, name)
-        if os.path.isfile(path) and not os.path.islink(path):
-            break
-    else:
+    path = _cached_video_path(entry_hash)
+    if not path:
         return "", 404
 
     try:
         stat = os.stat(path)
-        tag = f"{entry_hash}-{name}-{stat.st_mtime_ns}-{stat.st_size}"
+        tag = f"{entry_hash}-{os.path.basename(path)}-{stat.st_mtime_ns}-{stat.st_size}"
         if request.if_none_match.contains(tag):
             response = Response(status=304)
         else:

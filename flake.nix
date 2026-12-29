@@ -128,6 +128,10 @@
               assert actions.status_code == 200
               Path("actions.json").write_bytes(actions.data)
           PY
+          if [ -n "''${TEST_WORKSPACE:-}" ]; then
+            ${pkgs.ffmpeg}/bin/ffmpeg -v error -f lavfi -i color=c=blue:s=160x90:r=10:d=30 \
+              -an -c:v libvpx -threads 1 play.webm
+          fi
           node site/capture.mjs
         '';
 
