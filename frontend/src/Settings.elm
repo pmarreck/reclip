@@ -1,4 +1,4 @@
-module Settings exposing (Msg, Panel, Service, State, init, platform, update, view)
+module Settings exposing (Msg, Panel, Service, State, configure, init, platform, summary, update, view)
 
 import Api
 import Device
@@ -77,9 +77,18 @@ summary =
         (field "llm_host" string)
 
 
-init : ( State, Cmd Msg )
+init : State
 init =
-    ( State "" Nothing Closed 0 "", Api.get "config" summary (Configured 0) )
+    State "" Nothing Closed 0 ""
+
+
+configure : String -> State -> ( State, Cmd Msg )
+configure info state =
+    if info == "" || state.summary /= "" then
+        ( { state | summary = info }, Cmd.none )
+
+    else
+        update (Configured state.serial (Ok info)) state
 
 
 update : Msg -> State -> ( State, Cmd Msg )

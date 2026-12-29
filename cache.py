@@ -178,14 +178,6 @@ class Cache:
 		"""Update last_accessed in meta.json without altering other fields."""
 		self._write_meta(url, {})
 
-	def _total_size_bytes(self):
-		"""Walk the cache directory and sum all file sizes in bytes."""
-		total = 0
-		for dirpath, _, filenames in os.walk(self.cache_dir):
-			for f in filenames:
-				total += os.path.getsize(os.path.join(dirpath, f))
-		return total
-
 	def _dir_size_bytes(self, path):
 		return sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(path) for f in files)
 
@@ -217,19 +209,10 @@ class Cache:
 			removed += 1
 		return {"removed": removed, "freed_mb": round(freed / (1024 * 1024), 2)}
 
+	# @big_o {"function":"Cache.stats","id":"cache_stats","n":"paths","work":"directory items","model":"O(n)"}
 	def stats(self):
-		"""Return a dict with entry_count, used_mb, disk_free_mb (on the cache's
-		volume) and location."""
-		entry_count = sum(
-			1 for name in os.listdir(self.cache_dir)
-			if os.path.isdir(os.path.join(self.cache_dir, name))
-		)
-		return {
-			"location": self.cache_dir,
-			"used_mb": round(self._total_size_bytes() / (1024 * 1024), 2),
-			"disk_free_mb": round(shutil.disk_usage(self.cache_dir).free / (1024 * 1024), 2),
-			"entry_count": entry_count,
-		}
+		"""Count storage without decoding entry metadata."""
+		return self.snapshot(details=False)[1]
 
 	def _is_safe_hash(self, h):
 		"""Validate a hash is exactly the SHA-256 hex format we generate.
@@ -241,94 +224,116 @@ class Cache:
 			return False
 		return all(c in "0123456789abcdef" for c in h.lower())
 
+	# @big_o {"function":"Cache.list_entries","id":"history","n":"cache paths and metadata bytes","work":"path visits and ordering comparisons","model":"O(n log n)"}
 	def list_entries(self):
-		"""Return a list of cache-entry summaries sorted by last_accessed desc.
-
-		Each entry includes meta.json fields plus presence flags for the
-		well-known cached files (audio/transcript/summary/translations/
-		counterargue/tts/media), the on-disk size in MB, and a pinned flag.
-		Used by /api/cache/entries to render the recents list.
-		"""
-		results = []
+		"""Return the full history contract used by API and CLI consumers."""
 		if not os.path.isdir(self.cache_dir):
-			return results
-		for name in os.listdir(self.cache_dir):
-			entry_dir = os.path.join(self.cache_dir, name)
-			if not os.path.isdir(entry_dir):
-				continue
-			meta_path = os.path.join(entry_dir, "meta.json")
-			meta = {}
-			if os.path.isfile(meta_path):
-				try:
-					with open(meta_path, "r", encoding="utf-8") as f:
-						meta = json.load(f)
-				except (OSError, json.JSONDecodeError):
-					pass
+			return []
+		return self.snapshot()[0]
 
-			files = set()
-			try:
-				files = set(os.listdir(entry_dir))
-			except OSError:
-				continue
-
-			has_translation = any(
-				f.startswith("translation-") or f.startswith("summary-")
-				for f in files
-			)
-			translations = sorted(
-				f for f in files
-				if f.startswith("translation-") and f.endswith(".txt")
-			)
-			media_dir = os.path.join(entry_dir, "media")
-			media_files = []
-			if os.path.isdir(media_dir):
-				media_files = sorted(
-					f for f in os.listdir(media_dir)
-					if os.path.isfile(os.path.join(media_dir, f))
-				)
-			has_media = bool(media_files)
-			first_media = media_files[0] if media_files else ""
-
-			size_bytes = 0
-			for dp, _, fns in os.walk(entry_dir):
-				for fn in fns:
+	# @big_o {"function":"Cache.snapshot","id":"workspace_snapshot","n":"cache paths and metadata bytes","work":"directory items and ordering comparisons","model":"O(n log n)"}
+	def snapshot(self, details=True):
+		"""Read each directory once per request. Sum bytes before rounding for display."""
+		results = []
+		total = count = 0
+		if os.path.isdir(self.cache_dir):
+			with os.scandir(self.cache_dir) as root:
+				for entry in root:
 					try:
-						size_bytes += os.path.getsize(os.path.join(dp, fn))
+						if not entry.is_dir(follow_symlinks=False):
+							total += entry.stat(follow_symlinks=False).st_size
+							continue
+						size, files, media = self._inventory(entry.path, details)
 					except OSError:
-						pass
-
-			video_format = cached_format(files, "video")
-			results.append({
-				"entry_hash": name,
-				"url": meta.get("url", ""),
-				"title": meta.get("title", ""),
-				"uploader": meta.get("uploader", ""),
-				"upload_date": meta.get("upload_date", ""),
-				"duration": meta.get("duration", 0),
-				"thumbnail": _thumbnail(meta, video_format is not None),
-				"kind": meta.get("kind", "video"),
-				"item_count": meta.get("item_count", 0),
-				"last_accessed": meta.get("last_accessed", 0),
-				"pinned": bool(meta.get("pinned", False)),
-				"size_mb": round(size_bytes / (1024 * 1024), 3),
-				"has_audio": cached_format(files, "audio") is not None,
-				"has_video": video_format is not None,
-				"audio_format": cached_format(files, "audio"),
-				"video_format": video_format,
-				"has_transcript": "transcript.txt" in files,
-				"has_summary": "summary.txt" in files,
-				"has_translation": has_translation,
-				"translations": translations,
-				"has_counterargue": "counterargue.txt" in files,
-				"has_tts": "tts.mp3" in files or "tts.wav" in files,
-				"has_media": has_media,
-				"first_media": first_media,
-				"media_count": len(media_files),
-				"media_files": media_files[:100],  # capped to keep payload small
-			})
-
+						# A concurrent purge can remove an entry during enumeration.
+						continue
+					total += size
+					count += 1
+					if details:
+						results.append(self._summary(entry, size, files, media))
 		results.sort(key=lambda e: e["last_accessed"], reverse=True)
-		return results
+		return results, {
+			"location": self.cache_dir,
+			"used_mb": round(total / (1024 * 1024), 2),
+			"disk_free_mb": round(shutil.disk_usage(self.cache_dir).free / (1024 * 1024), 2),
+			"entry_count": count,
+		}
+
+	@staticmethod
+	# @big_o {"function":"Cache._inventory","id":"inventory","n":"paths in entry","work":"directory items","model":"O(n)"}
+	def _inventory(root, details):
+		size = 0
+		files, media = set(), []
+		pending = [(root, False)]
+		while pending:
+			path, gallery = pending.pop()
+			try:
+				with os.scandir(path) as items:
+					for item in items:
+						try:
+							if item.is_dir(follow_symlinks=False):
+								pending.append((item.path, path == root and item.name == "media"))
+								continue
+							size += item.stat(follow_symlinks=False).st_size
+							if details and item.is_file(follow_symlinks=False):
+								if path == root:
+									files.add(item.name)
+								elif gallery:
+									media.append(item.name)
+						except OSError:
+							continue
+			except OSError:
+				if path == root:
+					raise
+		return size, files, media
+
+	@staticmethod
+	# @big_o {"function":"Cache._summary","id":"history_entry","n":"filenames and metadata bytes","work":"metadata and ordering comparisons","model":"O(n log n)"}
+	def _summary(entry, size_bytes, files, media_files):
+		meta = {}
+		if "meta.json" in files:
+			try:
+				with open(os.path.join(entry.path, "meta.json"), encoding="utf-8") as f:
+					value = json.load(f)
+					if isinstance(value, dict):
+						meta = value
+			except (OSError, ValueError):
+				pass
+		has_translation = any(f.startswith(("translation-", "summary-")) for f in files)
+		translations = sorted(f for f in files if f.startswith("translation-") and f.endswith(".txt"))
+		media_files.sort()
+		has_media = bool(media_files)
+		first_media = media_files[0] if media_files else ""
+		video_format = cached_format(files, "video")
+		audio_format = cached_format(files, "audio")
+		return {
+			"entry_hash": entry.name,
+			"url": meta.get("url", ""),
+			"title": meta.get("title", ""),
+			"uploader": meta.get("uploader", ""),
+			"upload_date": meta.get("upload_date", ""),
+			"duration": meta.get("duration", 0),
+			"thumbnail": _thumbnail(meta, video_format is not None),
+			"kind": meta.get("kind", "video"),
+			"item_count": meta.get("item_count", 0),
+			"last_accessed": meta.get("last_accessed", 0),
+			"pinned": bool(meta.get("pinned", False)),
+			"size_mb": round(size_bytes / (1024 * 1024), 3),
+			"has_audio": audio_format is not None,
+			"has_video": video_format is not None,
+			"audio_format": audio_format,
+			"video_format": video_format,
+			"has_transcript": "transcript.txt" in files,
+			"has_summary": "summary.txt" in files,
+			"has_translation": has_translation,
+			"translations": translations,
+			"has_counterargue": "counterargue.txt" in files,
+			"has_tts": "tts.mp3" in files or "tts.wav" in files,
+			"has_media": has_media,
+			"first_media": first_media,
+			"media_count": len(media_files),
+			"media_files": media_files[:100],  # capped to keep payload small
+		}
 
 	def delete_entry_by_hash(self, entry_hash):
 		"""Remove a single cache entry directory. Returns True on success,

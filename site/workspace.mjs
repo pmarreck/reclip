@@ -37,7 +37,7 @@ export async function workspace(browser, files, defaults, out) {
       const body = req.postData() ? req.postDataJSON() : null
       calls.push({path,body,method:req.method(),query:uri.searchParams})
       const send = json=>route.fulfill({json})
-      if(path==='/api/cache/entries') return send({entries})
+      if(path==='/api/cache/entries') return send({...replies.get(path),entries})
       if(path==='/api/info'){
         if(body.url.endsWith('/slow')) { await paused; return send({title:'Expired'}) }
         if(body.url.endsWith('/bad')) return send({formats:[false],title:'Invalid'})
@@ -73,6 +73,9 @@ export async function workspace(browser, files, defaults, out) {
   const reset = async ()=>{await button('Reset').click();await page.locator('.card').first().waitFor({state:'detached'})}
   await page.goto(origin)
   await button('Settings').waitFor()
+  assert.equal(last('cache/entries').query.get('workspace'),'1')
+  assert.equal(last('cache/stats'),undefined)
+  assert.equal(last('config'),undefined)
   await page.getByRole('button',{name:'Fetch',exact:true}).waitFor()
   assert.deepEqual(await page.evaluate(()=>Object.keys(Elm)),['Main'])
   for (const width of [320,390,1360,3440]) {
@@ -263,6 +266,41 @@ export async function workspace(browser, files, defaults, out) {
   assert.equal(await input.inputValue(),'')
   await check.click()
   await expectText('ReClip+ is up to date.')
+
+  // Keep distant history accessible without laying it all out on first paint.
+  await page.setViewportSize({width:390,height:844})
+  entries=Array.from({length:188},(_,i)=>({url:origin+'/audio/'+i,title:'Recording '+i,
+    entry_hash:String(i),has_audio:true,audio_format:'opus'}))
+  replies.set('/api/cache/entries',{stats:{used_mb:1,disk_free_mb:1024},config:null})
+  const startup=[]
+  const observe = request=>{
+    const path=new URL(request.url()).pathname
+    if(path.startsWith('/api/')) startup.push(path)
+  }
+  page.on('request',observe)
+  await page.reload()
+  const lastCard=page.locator('.card').nth(187)
+  await lastCard.waitFor({state:'attached'})
+  await lastCard.locator('[aria-label="Edit Summarize prompt"]').waitFor({state:'attached'})
+  page.off('request',observe)
+  assert.equal(await button('Settings').count(),0)
+  assert.deepEqual(startup.sort(),['/api/actions','/api/cache/entries','/api/version'])
+  // The article itself has a placeholder box. Its descendants are skipped
+  // until the browser needs to paint them, after the first layout pass.
+  const rendered = visible=>page.waitForFunction(expected=>
+    document.querySelector('#cards .card:last-child .card-body')
+      .checkVisibility({contentVisibilityAuto:true})===expected,visible)
+  assert.equal(await lastCard.evaluate(el=>getComputedStyle(el).contentVisibility),'auto')
+  await rendered(false)
+  await input.fill('retain while browsing')
+  await lastCard.evaluate(el=>el.scrollIntoView({block:'center'}))
+  await rendered(true)
+  await lastCard.getByText('Recording 187',{exact:true}).waitFor()
+  await lastCard.getByRole('button',{name:'Download OPUS'}).click()
+  await lastCard.locator('a[download="night.webm"]').waitFor()
+  assert.equal(last('download').body.url,origin+'/audio/187')
+  assert.equal(await input.inputValue(),'retain while browsing')
+  assert.equal(await page.locator('.card').count(),188)
   assert.deepEqual(errors,[])
   await page.close()
   for(const javaScriptEnabled of [true,false]){

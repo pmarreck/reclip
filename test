@@ -40,6 +40,7 @@ case "$mode" in
 esac
 exec nix develop -c bash -c '
 	node site/check.mjs "$1" || exit 1
+	bash ./big_o --in-shell || exit 1
 	shift
 	exec python -m pytest "$@"
 ' reclip-tests "$pages" "${args[@]}" -v "${extra[@]}"

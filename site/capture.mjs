@@ -23,12 +23,12 @@ try {
   const responses = new Map([
     ['/api/version', {version:readFileSync('index.html','utf8').match(/flags:"([a-f0-9]+)"/)[1]}],
     ['/api/config', {cache:{location:'Sample workspace', used_mb:0, disk_free_mb:1024, entry_count:0},stt_host:'sample.invalid',llm_host:'sample.invalid'}], ['/api/service', {platform:'linux', supported:true,installed:false,running:false,is_running_as_service:false}], ['/api/cache/stats', {used_mb:0,disk_free_mb:1024}],
-    ['/api/cache/entries', {entries: []}],
     ['/api/info', {title: sample.title, uploader: sample.uploader, duration: sample.duration, thumbnail}],
     ['/api/diarize', {cached: true, text: sample.diarize}],
     ['/api/action/summarize', {cached: true, text: sample.summarize, filename: 'summary-diarized.txt'}],
     ['/api/action/translate', {cached: true, text: sample.translate, filename: 'translation-diarized.txt'}]
   ])
+  responses.set('/api/cache/entries', {entries:[],stats:responses.get('/api/cache/stats'),config:responses.get('/api/config')})
   await page.route('**/*', route => {
     const req = route.request()
     const {origin, pathname} = new URL(req.url())

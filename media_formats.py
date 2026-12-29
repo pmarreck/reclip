@@ -28,7 +28,11 @@ def audio_container(codec, source_path):
     return "m4a" if source_ext in ("mp4", "m4v", "mov") else "mka"
 
 
+# @big_o {"function":"media_formats.cached_format","id":"cached_container","n":"cached filenames in a set","work":"fixed candidate probes","model":"O(1)","basis":"expected"}
 def cached_format(files, kind):
     """Identify complete artifacts, excluding partials and STT-only derivatives."""
     candidates = AUDIO_CACHE_FILENAMES if kind == "audio" else VIDEO_CACHE_FILENAMES
-    return next((Path(name).suffix.lstrip(".") for name in candidates if name in files), None)
+    for name in candidates:
+        if name in files:
+            return name.rsplit(".", 1)[1]
+    return None

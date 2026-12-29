@@ -43,7 +43,7 @@ type Msg
     | DeviceEvent D.Value
     | Configure Settings.Msg
     | Cache Library.Msg
-    | Listed Int (Result Api.Problem (List ( String, Media, Media.Cache )))
+    | Listed Int (Result Api.Problem ( List ( String, Media, Media.Cache ), String, String ))
     | Registered (Result Api.Problem Actions.Registry)
     | Clock Time.Posix
     | AppUpdate Updates.Msg
@@ -59,9 +59,14 @@ subscriptions model =
     Sub.batch [ Device.events DeviceEvent, Sub.map AppUpdate (Updates.subscriptions model.updates) ]
 
 
-working : Model -> Bool
-working model =
-    model.fetch /= Idle || List.any (\card -> List.any Job.pending (Dict.values card.jobs)) (Dict.values model.cards)
+working : FetchState -> Dict Int Card -> Bool
+working fetch cards =
+    fetch /= Idle || List.any (\card -> List.any Job.pending (Dict.values card.jobs)) (Dict.values cards)
+
+
+updateStatus : Updates.State -> FetchState -> Dict Int Card -> Html Msg
+updateStatus state fetch cards =
+    Html.map AppUpdate (Updates.view (working fetch cards) state)
 
 
 init : D.Value -> ( Model, Cmd Msg )
@@ -69,21 +74,21 @@ init flags =
     let
         ( updates, check ) =
             Updates.init flags
-
-        ( settings, configCmd ) =
-            Settings.init
-
-        ( library, libraryCmd ) =
-            Library.init
     in
-    ( Model "" Video "" Idle [] 0 Dict.empty [] (Actions.Registry [] "") settings library 0 0 updates
-    , Cmd.batch [ Cmd.map AppUpdate check, Cmd.map Configure configCmd, Cmd.map Cache libraryCmd, entries 0, Api.get "actions" Actions.registry Registered, Task.perform Clock Time.now ]
+    ( Model "" Video "" Idle [] 0 Dict.empty [] (Actions.Registry [] "") Settings.init Library.init 0 0 updates
+    , Cmd.batch [ Cmd.map AppUpdate check, entries 0, Api.get "actions" Actions.registry Registered, Task.perform Clock Time.now ]
     )
 
 
 entries : Int -> Cmd Msg
 entries serial =
-    Api.get "cache/entries" Media.cacheDecoder (Listed serial)
+    Api.get "cache/entries?workspace=1"
+        (D.map3 (\items stats config -> ( items, stats, config ))
+            Media.cacheDecoder
+            (Api.valueOr "" "stats" Library.summary)
+            (Api.valueOr "" "config" Settings.summary)
+        )
+        (Listed serial)
 
 
 fetchNext : Model -> ( Model, Cmd Msg )
@@ -248,8 +253,19 @@ update msg model =
                     Err problem ->
                         ( { model | error = Api.explain problem }, Cmd.none )
 
-                    Ok items ->
-                        refresh items model
+                    Ok ( items, stats, config ) ->
+                        let
+                            library : Library.State
+                            library =
+                                model.library
+
+                            ( settings, configure ) =
+                                Settings.configure config model.settings
+
+                            ( next, release ) =
+                                refresh items { model | library = { library | stats = stats }, settings = settings }
+                        in
+                        ( next, Cmd.batch [ release, Cmd.map Configure configure ] )
 
         Act key event ->
             change key event model
@@ -281,7 +297,7 @@ update msg model =
         AppUpdate event ->
             let
                 ( updates, cmd ) =
-                    Updates.update (working model) event model.updates
+                    Updates.update (working model.fetch model.cards) event model.updates
             in
             ( { model | updates = updates }, Cmd.map AppUpdate cmd )
 
@@ -317,19 +333,65 @@ enter =
             )
 
 
-cardView : Model -> Card -> ( String, Html Msg )
-cardView model card =
-    ( String.fromInt card.id
-    , article [ class "card" ]
-        [ Html.map (Act card.id) (Html.Lazy.lazy3 Card.view model.format model.registry.actions card)
+cardView : Format -> List Actions.Action -> Library.State -> Float -> String -> Card -> ( String, Html Msg )
+cardView format actions library now platform card =
+    ( String.fromInt card.id, Html.Lazy.lazy6 cardBody format actions library now platform card )
+
+
+cardBody : Format -> List Actions.Action -> Library.State -> Float -> String -> Card -> Html Msg
+cardBody format actions library now platform card =
+    article
+        [ class
+            (if card.cache == Nothing then
+                "card"
+
+             else
+                "card cached"
+            )
+        ]
+        [ Html.map (Act card.id) (Html.Lazy.lazy3 Card.view format actions card)
         , case card.cache of
             Nothing ->
                 text ""
 
             Just cache ->
-                Html.map Cache (Library.controls model.library model.now (Settings.platform model.settings) card.url cache)
+                Html.map Cache (Library.controls library now platform card.url cache)
         ]
-    )
+
+
+
+-- Keep the history subtree independent of draft edits and update checks.
+-- @big_o {"function":"Main.results","id":"history_render","n":"cards","work":"ordered dictionary lookups","model":"O(n log n)"}
+
+
+results : Format -> List Actions.Action -> Library.State -> Float -> String -> Dict Int Card -> List Int -> Html Msg
+results format actions library now platform byId order =
+    let
+        batch : String -> String -> Html Msg
+        batch key label =
+            button [ class "card-dl-btn", onClick (Batch key) ] [ text label ]
+
+        cards : List Card
+        cards =
+            List.filterMap (\key -> Dict.get key byId) order
+    in
+    div [ class "results" ]
+        [ Html.map Cache (Library.view (List.length (List.filter (\card -> card.cache /= Nothing) cards)) library)
+        , if List.length (List.filter Card.ready cards) > 1 then
+            div [ class "card-actions" ]
+                [ batch Card.download "Download All"
+                , batch "transcribe" "Transcribe All"
+                , if List.any (\a -> a.key == "summarize") actions then
+                    batch "summarize" "Summarize All"
+
+                  else
+                    text ""
+                ]
+
+          else
+            text ""
+        , Html.Keyed.node "div" [ class "cards", id "cards" ] (List.map (cardView format actions library now platform) cards)
+        ]
 
 
 view : Model -> Html Msg
@@ -356,14 +418,6 @@ view model =
                 , onClick (Select format)
                 ]
                 [ text label ]
-
-        batch : String -> String -> Html Msg
-        batch key label =
-            button [ class "card-dl-btn", onClick (Batch key) ] [ text label ]
-
-        cards : List Card
-        cards =
-            List.filterMap (\key -> Dict.get key model.cards) model.order
     in
     div [ class "workspace" ]
         [ div [ class "input-section" ]
@@ -399,23 +453,7 @@ view model =
                     )
                 ]
             , Html.map Configure (Settings.view model.settings)
-            , Html.map AppUpdate (Updates.view (working model) model.updates)
+            , Html.Lazy.lazy3 updateStatus model.updates model.fetch model.cards
             ]
-        , div [ class "results" ]
-            [ Html.map Cache (Library.view (List.length (List.filter (\card -> card.cache /= Nothing) cards)) model.library)
-            , if List.length (List.filter Card.ready cards) > 1 then
-                div [ class "card-actions" ]
-                    [ batch Card.download "Download All"
-                    , batch "transcribe" "Transcribe All"
-                    , if List.any (\a -> a.key == "summarize") model.registry.actions then
-                        batch "summarize" "Summarize All"
-
-                      else
-                        text ""
-                    ]
-
-              else
-                text ""
-            , Html.Keyed.node "div" [ class "cards", id "cards" ] (List.map (cardView model) cards)
-            ]
+        , Html.Lazy.lazy7 results model.format model.registry.actions model.library model.now (Settings.platform model.settings) model.cards model.order
         ]

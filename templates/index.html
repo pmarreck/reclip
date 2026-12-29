@@ -177,6 +177,13 @@
       margin-bottom: 10px;
       animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1);
     }
+    /* Retain the complete history for find, keyboard access and batch actions.
+       Only newly fetched cards need an entrance animation. */
+    .card.cached {
+      animation: none;
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 285px;
+    }
     @keyframes slideUp {
       from { opacity: 0; transform: translateY(12px); }
       to { opacity: 1; transform: translateY(0); }
@@ -500,6 +507,7 @@
       .op-result-text { font-size:1rem; max-height:45vh }
     }
     @media (max-width:580px) {
+      .card.cached { contain-intrinsic-block-size: auto 510px }
       .brand h1 { font-size:3rem }
       .brand { margin-bottom:24px }
       .page { padding:28px 14px 44px }

@@ -1,4 +1,4 @@
-module Library exposing (Msg, Phase, State, controls, init, update, view)
+module Library exposing (Msg, Phase, State, controls, init, summary, update, view)
 
 import Api
 import Html exposing (Html, button, div, input, option, select, span, text)
@@ -36,17 +36,16 @@ type Msg
     | Run Action
     | Cancel
     | End Int Action (Result Api.Problem String)
-    | Stats Int (Result Api.Problem String)
 
 
-init : ( State, Cmd Msg )
+init : State
 init =
-    ( State "30" "days" Idle 0 "" "", stats 0 )
+    State "30" "days" Idle 0 "" ""
 
 
-stats : Int -> Cmd Msg
-stats serial =
-    Api.get "cache/stats" (D.map2 (\used free -> fmtSize used ++ " used · " ++ fmtSize free ++ " free on disk") (field "used_mb" D.float) (field "disk_free_mb" D.float)) (Stats serial)
+summary : Decoder String
+summary =
+    D.map2 (\used free -> fmtSize used ++ " used · " ++ fmtSize free ++ " free on disk") (field "used_mb" D.float) (field "disk_free_mb" D.float)
 
 
 days : String -> Int
@@ -131,7 +130,7 @@ update msg state =
 
                     Ok info ->
                         ( { state | phase = Idle, message = info }
-                        , stats serial
+                        , Cmd.none
                         , case action of
                             Reveal _ ->
                                 False
@@ -139,18 +138,6 @@ update msg state =
                             _ ->
                                 True
                         )
-
-        Stats serial result ->
-            if serial /= state.serial then
-                set state
-
-            else
-                case result of
-                    Err problem ->
-                        set { state | stats = Api.explain problem }
-
-                    Ok info ->
-                        set { state | stats = info }
 
 
 btn : State -> String -> Msg -> Html Msg

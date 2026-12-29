@@ -208,6 +208,7 @@
             cmp static/licenses.txt ${web}/licenses.txt
             test -e ${elmChecks}
             node site/check.mjs ${pages}/README.html
+            bash ./big_o --in-shell
             python -m pytest tests/ -v
           '';
 

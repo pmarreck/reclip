@@ -1394,6 +1394,7 @@ def cache_stats():
 
 
 @app.route("/api/cache/entries")
+# @big_o {"function":"app.cache_entries","id":"workspace_api","n":"cache paths and metadata bytes","work":"directory items and ordering comparisons","model":"O(n log n)"}
 def cache_entries():
     """List all cache entries, most recent first.
 
@@ -1401,7 +1402,14 @@ def cache_entries():
     includes presence flags (has_audio, has_transcript, etc.) so the UI can
     show only the action buttons relevant to what's actually cached.
     """
-    return jsonify({"entries": cache.list_entries()})
+    if request.args.get("workspace") != "1":
+        return jsonify({"entries": cache.list_entries()})
+
+    entries, stats = cache.snapshot()
+    # Only the local Settings panel may see filesystem paths and model hosts.
+    return jsonify(entries=entries,
+                   stats={"used_mb": stats["used_mb"], "disk_free_mb": stats["disk_free_mb"]},
+                   config=_config_summary(stats) if _is_loopback(request) else None)
 
 
 _preview_slots = threading.BoundedSemaphore(2)
@@ -1528,25 +1536,23 @@ def cache_reveal_entry(entry_hash):
 
 
 @app.route("/api/config")
+# @big_o {"function":"app.get_config","id":"config_stats","n":"cache paths","work":"directory items","model":"O(n)"}
 def get_config():
     if not _is_loopback(request):
         return jsonify({}), 403
+    return jsonify(_config_summary(cache.stats()))
 
-    from urllib.parse import urlparse
-    stats = cache.stats()
+
+# @big_o {"function":"app._config_summary","id":"config_summary","n":"configured URL characters","work":"URL parsing","model":"O(n)"}
+def _config_summary(stats):
     stt_parsed = urlparse(cfg["stt_url"])
     llm_parsed = urlparse(cfg["summarize_url"])
 
-    return jsonify({
-        "cache": {
-            "location": stats["location"],
-            "used_mb": stats["used_mb"],
-            "disk_free_mb": stats["disk_free_mb"],
-            "entry_count": stats["entry_count"],
-        },
+    return {
+        "cache": stats,
         "stt_host": f"{stt_parsed.hostname}:{stt_parsed.port}",
         "llm_host": f"{llm_parsed.hostname}:{llm_parsed.port}",
-    })
+    }
 
 
 @app.route("/api/settings", methods=["GET", "POST"])

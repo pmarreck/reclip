@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# The Python cache adapter counts actual directory reads in isolated fixtures.
+# Run inside the existing Nix test environment or enter it when invoked alone.
+set -uo pipefail
+cd "$(dirname "$0")" || exit 1
+if [[ ${1:-} == --in-shell ]]; then
+    exec python -m pytest tests/cache_work.py -q
+fi
+exec nix develop -c bash ./big_o --in-shell
