@@ -87,9 +87,13 @@ formatName format =
             "video"
 
 
-downloadFields : Format -> Maybe Cache -> Maybe String -> String -> List ( String, E.Value )
-downloadFields chosen cached quality title =
-    [ ( "title", E.string title ), ( "format", E.string (formatName (pref chosen cached)) ), ( "format_id", Maybe.map E.string quality |> Maybe.withDefault E.null ) ]
+downloadFields : Format -> Maybe Cache -> Maybe String -> Clip -> List ( String, E.Value )
+downloadFields chosen cached quality clip =
+    [ ( "title", E.string clip.title )
+    , ( "thumbnail", E.string clip.thumbnail )
+    , ( "format", E.string (formatName (pref chosen cached)) )
+    , ( "format_id", Maybe.map E.string quality |> Maybe.withDefault E.null )
+    ]
 
 
 label : String -> String -> String

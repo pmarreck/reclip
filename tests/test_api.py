@@ -962,6 +962,48 @@ class TestDownloadCaching:
 
         return mock_run
 
+    @pytest.mark.parametrize("kind", ["video", "audio"])
+    def test_preview_survives_download_and_cache_hit(self, client, tmp_cache, monkeypatch, kind):
+        import app
+
+        url = "https://fixture.invalid/watch"
+        preview = "https://fixture.invalid/poster.jpg"
+        monkeypatch.setattr(app.threading.Thread, "start", lambda worker: worker.run())
+        monkeypatch.setattr(subprocess, "run", self._make_mock_run("test", app.DOWNLOAD_DIR))
+        request = {"url": url, "title": "Night watch", "format": kind}
+        for extra in ({"thumbnail": preview}, {"thumbnail": ""}, {"thumbnail": preview + "?new"}):
+            job = client.post("/api/download", json={**request, **extra}).get_json()
+            assert app.jobs[job["job_id"]]["status"] == "done"
+            [entry] = client.get("/api/cache/entries").get_json()["entries"]
+            assert entry["thumbnail"] == (extra["thumbnail"] or preview)
+
+    def test_legacy_video_preview_uses_local_media(self, client, tmp_cache):
+        import app
+        from cache import cache_key
+
+        url = "https://fixture.invalid/local"
+        path = app.cache.entry_path(url, "video.mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "color=c=blue:s=160x90:d=0.5", "-c:v", "mpeg4", path], check=True)
+        app.cache._write_meta(url, {"url": url, "pinned": True})
+        before = app.cache.read_meta(url)
+        endpoint = f"/api/cache/entry/{cache_key(url)}/preview"
+        response = client.get(endpoint)
+        assert response.status_code == 200
+        assert response.mimetype == "image/jpeg"
+        assert response.data.startswith(b"\xff\xd8") and response.data.endswith(b"\xff\xd9")
+        assert client.get(endpoint, headers={"If-None-Match": response.headers["ETag"]}).status_code == 304
+        assert app.cache.read_meta(url) == before
+        assert client.get("/api/cache/entry/bad/preview").status_code == 404
+
+    def test_legacy_audio_recovers_youtube_artwork(self, client, tmp_cache):
+        import app
+
+        url = "https://www.youtube.com/watch?v=abc123-X_yZ"
+        app.cache.write_text(url, "audio.opus", "fixture", {"url": url})
+        [entry] = client.get("/api/cache/entries").get_json()["entries"]
+        assert entry["thumbnail"] == "https://i.ytimg.com/vi/abc123-X_yZ/hqdefault.jpg"
+
     def test_video_download_caches_video_file(self, client, tmp_cache, monkeypatch, tmp_path):
         import app
 

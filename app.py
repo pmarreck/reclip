@@ -864,6 +864,13 @@ def _run_download(job_id, url, format_choice, format_id):
     try:
         cached_artifact = _cached_download_artifact(url, format_choice)
         if cached_artifact:
+            # A fresh lookup may supply artwork missing from an older download.
+            if job.get("thumbnail"):
+                try:
+                    if cache.read_meta(url).get("thumbnail") != job["thumbnail"]:
+                        cache._write_meta(url, {"thumbnail": job["thumbnail"]})
+                except (OSError, ValueError):
+                    pass
             _complete_download_job(job, cached_artifact)
             return
 
@@ -930,25 +937,24 @@ def _run_download(job_id, url, format_choice, format_id):
                 except OSError:
                     pass
 
-        _complete_download_job(job, chosen)
-
-        # Cache the downloaded file (best-effort — failures must not break the download)
+        # Publish the card metadata before a browser can see "done" and reload.
+        # Optional audio extraction can fail even for a perfectly good video.
         try:
-            if format_choice == "audio":
-                cache.write_file(url, "audio" + os.path.splitext(chosen)[1], chosen)
-            else:
-                cache.write_file(url, "video" + os.path.splitext(chosen)[1], chosen)
-                # Also extract and cache audio for future transcription use
-                if not _cached_audio_path(url):
-                    _extract_audio_track(chosen, cache.entry_path(url, "audio.m4a"))
-            import time as _time
-            cache._write_meta(url, {
-                "url": url,
-                "title": job.get("title", ""),
-                "fetched_at": _time.time(),
-            })
+            kind = "audio" if format_choice == "audio" else "video"
+            cache.write_file(url, kind + os.path.splitext(chosen)[1], chosen)
+            meta = {"url": url, "title": job.get("title", ""), "fetched_at": time.time()}
+            if job.get("thumbnail"):
+                meta["thumbnail"] = job["thumbnail"]
+            cache._write_meta(url, meta)
         except Exception:
             pass  # Cache failure must not break the download
+        _complete_download_job(job, chosen)
+        if format_choice == "video":
+            try:
+                if not _cached_audio_path(url):
+                    _extract_audio_track(chosen, cache.entry_path(url, "audio.m4a"))
+            except Exception:
+                pass
     except Exception as e:
         job["error"] = str(e)
         job["status"] = "error"
@@ -1284,6 +1290,9 @@ def start_download():
 
     job_id = uuid.uuid4().hex[:10]
     jobs[job_id] = {"status": "downloading", "url": url, "title": title}
+    thumbnail = data.get("thumbnail")
+    if isinstance(thumbnail, str) and thumbnail.startswith(("https://", "http://")):
+        jobs[job_id]["thumbnail"] = thumbnail
 
     thread = threading.Thread(target=run_download, args=(job_id, url, format_choice, format_id))
     thread.daemon = True
@@ -1359,6 +1368,50 @@ def cache_entries():
     show only the action buttons relevant to what's actually cached.
     """
     return jsonify({"entries": cache.list_entries()})
+
+
+_preview_slots = threading.BoundedSemaphore(2)
+
+
+@app.get("/api/cache/entry/<entry_hash>/preview")
+def cached_video_preview(entry_hash):
+    """Render a small local frame when the original poster is missing or expired."""
+    if not cache._is_safe_hash(entry_hash):
+        return "", 404
+    folder = os.path.join(cache.cache_dir, entry_hash)
+    if os.path.islink(folder):
+        return "", 404
+    for name in VIDEO_CACHE_FILENAMES:
+        path = os.path.join(folder, name)
+        if os.path.isfile(path) and not os.path.islink(path):
+            break
+    else:
+        return "", 404
+
+    try:
+        stat = os.stat(path)
+        tag = f"{entry_hash}-{name}-{stat.st_mtime_ns}-{stat.st_size}"
+        if request.if_none_match.contains(tag):
+            response = Response(status=304)
+        else:
+            # Lazy images can still arrive in batches. Bound concurrent decoders
+            # and leave cache metadata (especially last_accessed) untouched.
+            with _preview_slots:
+                result = subprocess.run([
+                    "ffmpeg", "-nostdin", "-v", "error", "-threads", "1",
+                    "-protocol_whitelist", "file", "-i", path, "-an",
+                    "-filter_threads", "1", "-vf", "scale=320:-2,thumbnail=12",
+                    "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
+                ], capture_output=True, timeout=15)
+            if result.returncode or not result.stdout:
+                return "", 404
+            response = Response(result.stdout, mimetype="image/jpeg")
+    except (OSError, subprocess.TimeoutExpired):
+        return "", 404
+    response.set_etag(tag)
+    response.cache_control.private = True
+    response.cache_control.max_age = 86400
+    return response
 
 
 @app.route("/api/cache/entry/<entry_hash>", methods=["DELETE"])

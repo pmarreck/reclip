@@ -17,7 +17,8 @@ export async function workspace(browser, files, defaults, out) {
   let late
   const paused = new Promise(resolve=>{late=resolve})
   const prompt = {template:{system:'Default',user:'{input}'},tokens:[{name:'input',description:'Transcript'}],overridden:false}
-  const video = {title:'Night watch',formats:[{id:'v1',label:'1080p'},{id:'v2',label:'720p'}]}
+  const thumbnail = origin+'/static/favicon.svg'
+  const video = {title:'Night watch',thumbnail,formats:[{id:'v1',label:'1080p'},{id:'v2',label:'720p'}]}
   const audio = Buffer.alloc(1644)
   audio.write('RIFF'); audio.writeUInt32LE(audio.length-8,4); audio.write('WAVEfmt ',8)
   audio.writeUInt32LE(16,16); audio.writeUInt16LE(1,20); audio.writeUInt16LE(1,22)
@@ -29,6 +30,9 @@ export async function workspace(browser, files, defaults, out) {
     const path = uri.pathname
     if (uri.origin===origin) {
       if(files.has(path)) return route.fulfill({path:files.get(path)})
+      if(path==='/expired.jpg') return route.fulfill({body:'expired',contentType:'image/jpeg'})
+      if(['/api/cache/entry/legacy/preview','/api/cache/entry/stale/preview'].includes(path))
+        return route.fulfill({path:files.get('/static/favicon.svg')})
       const body = req.postData() ? req.postDataJSON() : null
       calls.push({path,body,method:req.method(),query:uri.searchParams})
       const send = json=>route.fulfill({json})
@@ -126,6 +130,7 @@ export async function workspace(browser, files, defaults, out) {
   await page.locator('a[download="night.webm"]').waitFor()
   assert.equal(last('download').body.format_id,'v2')
   assert.equal(last('download').body.format,'video')
+  assert.equal(last('download').body.thumbnail,thumbnail)
   for(const [name,key,path] of [['Diarize','speakers','diarize'],['Summarize','summarize','action/summarize']]){
     await button('Edit '+name+' prompt').click()
     await page.getByLabel('System',{exact:true}).fill('Use first names')
@@ -165,9 +170,25 @@ export async function workspace(browser, files, defaults, out) {
   assert.equal(await page.getByText('Expired').count(),0)
   // A freshly loaded page from a warm worker must support both workflows
   // together. A successful HTTP response alone missed a stale script reference.
-  entries=[{url:origin+'/saved',title:'Audio only',entry_hash:'abc',has_audio:true,has_video:false,audio_format:'opus',size_mb:8}]
+  const checkImage = async (title,source)=>{
+    const image=page.locator('.card').filter({hasText:title}).locator('.card-thumb img')
+    await image.scrollIntoViewIfNeeded()
+    await page.waitForFunction(src=>Array.from(document.images).some(el=>el.src===src && el.naturalWidth>0),source)
+    assert.equal(await image.evaluate(async el=>{await el.decode();return el.currentSrc}),source)
+  }
+  entries=[
+    {url,title:video.title,entry_hash:'fresh',has_video:true,thumbnail:last('download').body.thumbnail},
+    {url:origin+'/old',title:'Old recording',entry_hash:'legacy',has_video:true},
+    {url:origin+'/stale',title:'Expired artwork',entry_hash:'stale',has_video:true,thumbnail:origin+'/expired.jpg'}
+  ]
+  await page.reload()
+  await checkImage(video.title,thumbnail)
+  await checkImage('Old recording',origin+'/api/cache/entry/legacy/preview')
+  await checkImage('Expired artwork',origin+'/api/cache/entry/stale/preview')
+  entries=[{url:origin+'/saved',title:'Audio only',thumbnail,entry_hash:'abc',has_audio:true,has_video:false,audio_format:'opus',size_mb:8}]
   await page.reload()
   await expectText('Audio only')
+  await checkImage('Audio only',thumbnail)
   for (const width of [320,390,1200,1360,3440]) {
     await page.setViewportSize({width,height:900})
     const form = await page.locator('.input-section').boundingBox()

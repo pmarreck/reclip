@@ -17,7 +17,7 @@ import Url
 
 
 type alias Card =
-    { id : Int, url : String, media : Media, cache : Maybe Media.Cache, quality : Maybe String, serial : Int, jobs : Dict String Status, editor : Maybe Actions.Editor, params : Dict String String, expanded : Set String, feedback : Dict String ( Int, String ) }
+    { id : Int, url : String, media : Media, cache : Maybe Media.Cache, quality : Maybe String, serial : Int, jobs : Dict String Status, editor : Maybe Actions.Editor, params : Dict String String, expanded : Set String, feedback : Dict String ( Int, String ), failedPreviews : Set String }
 
 
 type Msg
@@ -32,6 +32,7 @@ type Msg
     | Reply String Int Device.Reply
     | Forget String Int
     | AudioFailed String String
+    | PreviewFailed String
 
 
 init : Int -> String -> Media -> Maybe Media.Cache -> Card
@@ -46,7 +47,7 @@ init id url media cache =
                 Gallery _ _ _ ->
                     Nothing
     in
-    Card id url media cache first 0 Dict.empty Nothing Dict.empty Set.empty Dict.empty
+    Card id url media cache first 0 Dict.empty Nothing Dict.empty Set.empty Dict.empty Set.empty
 
 
 release : Card -> Cmd msg
@@ -101,7 +102,7 @@ start format run card =
                 fields =
                     case endpoint of
                         "download" ->
-                            Media.downloadFields format card.cache card.quality clip.title
+                            Media.downloadFields format card.cache card.quality clip
 
                         "transcribe" ->
                             [ ( "title", E.string clip.title ) ]
@@ -234,6 +235,9 @@ update format msg previous =
 
             else
                 ( card, Cmd.none )
+
+        PreviewFailed source ->
+            ( { card | failedPreviews = Set.insert source card.failedPreviews }, Cmd.none )
 
         AudioFailed key url ->
             case Dict.get key card.jobs of
@@ -437,6 +441,30 @@ downloadView card format =
                 ]
 
 
+preview : Card -> String -> Html Msg
+preview card thumbnail =
+    let
+        sources : List String
+        sources =
+            case card.cache of
+                Just cache ->
+                    if cache.video then
+                        [ thumbnail, "/api/cache/entry/" ++ Url.percentEncode cache.hash ++ "/preview" ]
+
+                    else
+                        [ thumbnail ]
+
+                Nothing ->
+                    [ thumbnail ]
+    in
+    case List.filter (\url -> url /= "" && not (Set.member url card.failedPreviews)) sources of
+        source :: _ ->
+            img [ src source, alt "", attribute "loading" "lazy", attribute "referrerpolicy" "no-referrer", on "error" (D.succeed (PreviewFailed source)) ] []
+
+        [] ->
+            div [ class "no-thumb" ] [ text "▶" ]
+
+
 view : Format -> List Actions.Action -> Card -> Html Msg
 view chosen actions card =
     case card.media of
@@ -478,13 +506,7 @@ view chosen actions card =
                         [ text q.label ]
             in
             div [ class "media" ]
-                [ div [ class "card-thumb" ]
-                    [ if format == Audio || clip.thumbnail == "" then
-                        div [ class "no-thumb" ] [ text "▶" ]
-
-                      else
-                        img [ src clip.thumbnail, alt "" ] []
-                    ]
+                [ div [ class "card-thumb" ] [ preview card clip.thumbnail ]
                 , div [ class "card-body" ]
                     [ div [ class "card-title" ]
                         [ text

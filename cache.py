@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import tempfile
 import threading
 import weakref
@@ -36,6 +37,29 @@ def normalize_url(url):
 	}
 	sorted_query = urlencode(sorted(filtered.items()), doseq=True)
 	return urlunparse((scheme, host, path, "", sorted_query, ""))
+
+
+def _thumbnail(meta, has_video):
+	"""Recover artwork for old YouTube audio without another metadata lookup."""
+	saved = meta.get("thumbnail")
+	if saved or has_video:
+		return saved or ""
+	try:
+		url = urlparse(meta.get("url") or "")
+		host = url.hostname or ""
+	except ValueError:
+		return ""
+	if host == "youtu.be":
+		video_id = url.path.strip("/")
+	elif host == "youtube.com" or host.endswith(".youtube.com"):
+		video_id = parse_qs(url.query).get("v", [""])[0]
+		if url.path.startswith(("/shorts/", "/live/", "/embed/")):
+			video_id = url.path.split("/")[2]
+	else:
+		return ""
+	if re.fullmatch(r"[a-zA-Z0-9_-]{11}", video_id):
+		return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+	return ""
 
 
 def cache_key(url):
@@ -273,6 +297,7 @@ class Cache:
 					except OSError:
 						pass
 
+			video_format = cached_format(files, "video")
 			results.append({
 				"entry_hash": name,
 				"url": meta.get("url", ""),
@@ -280,16 +305,16 @@ class Cache:
 				"uploader": meta.get("uploader", ""),
 				"upload_date": meta.get("upload_date", ""),
 				"duration": meta.get("duration", 0),
-				"thumbnail": meta.get("thumbnail", ""),
+				"thumbnail": _thumbnail(meta, video_format is not None),
 				"kind": meta.get("kind", "video"),
 				"item_count": meta.get("item_count", 0),
 				"last_accessed": meta.get("last_accessed", 0),
 				"pinned": bool(meta.get("pinned", False)),
 				"size_mb": round(size_bytes / (1024 * 1024), 3),
 				"has_audio": cached_format(files, "audio") is not None,
-				"has_video": cached_format(files, "video") is not None,
+				"has_video": video_format is not None,
 				"audio_format": cached_format(files, "audio"),
-				"video_format": cached_format(files, "video"),
+				"video_format": video_format,
 				"has_transcript": "transcript.txt" in files,
 				"has_summary": "summary.txt" in files,
 				"has_translation": has_translation,
